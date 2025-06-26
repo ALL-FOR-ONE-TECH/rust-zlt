@@ -11,8 +11,8 @@ use log::{error, info};
 use mime_guess::from_path;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::fs::{self, File};
 use std::io::{Read, Write, Cursor};
+use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 use tokio::fs::create_dir_all;
@@ -21,6 +21,9 @@ use tokio::sync::Mutex;
 use urlencoding::decode;
 use zip::{write::FileOptions, ZipWriter};
 use tokio_util::io::ReaderStream;
+
+use tokio::fs::File;
+use tokio::io::AsyncReadExt;
 
 #[derive(Debug, Clone)]
 pub struct FileServer {
@@ -122,6 +125,36 @@ struct FileEntry {
     modified: String,
     size: String,
     is_dir: bool,
+}
+
+// Add new struct for file preview metadata
+#[derive(Debug, Serialize, Clone)]
+struct PreviewMetadata {
+    name: String,
+    size: u64,
+    content_type: String,
+    extension: String,
+    preview_type: PreviewType,
+    can_preview: bool,
+    thumbnail_available: bool,
+}
+
+// Add enum for preview types
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "lowercase")]
+enum PreviewType {
+    Image,
+    Video,
+    Audio,
+    Document,
+    Code,
+    Archive,
+    Model3D,
+    Spreadsheet,
+    Presentation,
+    Pdf,
+    Text,
+    Binary,
 }
 
 // Handler for the root path
@@ -253,6 +286,68 @@ async fn list_directory(path: &str) -> Result<String, std::io::Error> {
     Ok(render_directory_template(&template))
 }
 
+// Add function to determine preview type
+fn get_preview_type(ext: &str, content_type: &str) -> PreviewType {
+    match ext {
+        // Images
+        "jpg" | "jpeg" | "png" | "gif" | "webp" | "svg" | "bmp" | "ico" | "tiff" | "heic" | "raw" | "cr2" | "nef" => PreviewType::Image,
+        
+        // Videos
+        "mp4" | "webm" | "mov" | "avi" | "mkv" | "flv" | "wmv" | "m4v" | "3gp" | "ogv" | "mpeg" | "mpg" => PreviewType::Video,
+        
+        // Audio
+        "mp3" | "wav" | "ogg" | "flac" | "m4a" | "aac" | "wma" | "aiff" | "opus" => PreviewType::Audio,
+        
+        // Documents
+        "doc" | "docx" | "odt" | "rtf" | "pages" => PreviewType::Document,
+        
+        // Spreadsheets
+        "xls" | "xlsx" | "ods" | "csv" | "numbers" => PreviewType::Spreadsheet,
+        
+        // Presentations
+        "ppt" | "pptx" | "odp" | "key" => PreviewType::Presentation,
+        
+        // Code and text files
+        "txt" | "md" | "markdown" | "rst" | "log" => PreviewType::Text,
+        "js" | "py" | "rs" | "c" | "cpp" | "h" | "java" | "go" | "rb" | "php" | "ts" | "jsx" | "tsx" | 
+        "vue" | "sh" | "bash" | "zsh" | "fish" | "css" | "scss" | "less" | "sass" | "html" | "htm" | 
+        "xml" | "json" | "yaml" | "yml" | "toml" | "ini" | "conf" | "cfg" | "sql" | "graphql" | "swift" |
+        "kt" | "kts" | "gradle" | "m" | "mm" | "cs" | "fs" | "fsx" | "pl" | "r" | "dart" | "lua" => PreviewType::Code,
+        
+        // PDFs
+        "pdf" => PreviewType::Pdf,
+        
+        // Archives
+        "zip" | "rar" | "7z" | "tar" | "gz" | "bz2" | "xz" | "iso" => PreviewType::Archive,
+        
+        // 3D Models
+        "obj" | "stl" | "fbx" | "gltf" | "glb" | "3ds" | "blend" => PreviewType::Model3D,
+        
+        // Default to Binary for unknown types
+        _ => {
+            if content_type.starts_with("text/") {
+                PreviewType::Text
+            } else {
+                PreviewType::Binary
+            }
+        }
+    }
+}
+
+// Add function to check if file can be previewed
+fn can_preview(preview_type: &PreviewType, size: u64) -> bool {
+    match preview_type {
+        PreviewType::Image => size < 50 * 1024 * 1024, // 50MB limit for images
+        PreviewType::Video => size < 1500 * 1024 * 1024, // 1500MB limit for videos
+        PreviewType::Audio => size < 100 * 1024 * 1024, // 100MB limit for audio
+        PreviewType::Document | PreviewType::Spreadsheet | PreviewType::Presentation => size < 25 * 1024 * 1024, // 25MB limit for office docs
+        PreviewType::Code | PreviewType::Text => size < 10 * 1024 * 1024, // 10MB limit for text files
+        PreviewType::Pdf => size < 100 * 1024 * 1024, // 100MB limit for PDFs
+        PreviewType::Model3D => size < 50 * 1024 * 1024, // 50MB limit for 3D models
+        _ => false,
+    }
+}
+
 // Handler for file preview
 #[get("/preview")]
 pub async fn preview(
@@ -286,274 +381,112 @@ pub async fn preview(
             return Ok(fs.error_page(400, "Invalid file path"));
         }
         
-        // Check if file exists
-        if !Path::new(file_path).exists() {
-            return Ok(fs.error_page(404, "File not found"));
+        // Check if file exists and get metadata
+        let metadata = match tokio::fs::metadata(file_path).await {
+            Ok(m) => m,
+            Err(_) => return Ok(fs.error_page(404, "File not found")),
+        };
+        
+        // Get file extension and content type
+        let extension = Path::new(file_path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_lowercase())
+            .unwrap_or_default();
+            
+        let content_type = get_content_type(file_path);
+        let preview_type = get_preview_type(&extension, &content_type);
+        let can_preview = can_preview(&preview_type, metadata.len());
+        
+        // Create preview metadata
+        let preview_metadata = PreviewMetadata {
+            name: Path::new(file_path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("unknown")
+                .to_string(),
+            size: metadata.len(),
+            content_type: content_type.clone(),
+            extension,
+            preview_type: preview_type.clone(),
+            can_preview,
+            thumbnail_available: matches!(preview_type, PreviewType::Image | PreviewType::Video),
+        };
+        
+        // If preview is not possible, show info page with download option
+        if !can_preview {
+                    return Ok(HttpResponse::Ok()
+                .content_type("text/html; charset=utf-8")
+                .body(render_preview_info_page(&preview_metadata, file_path)));
         }
         
-        // Get content type
-        let content_type = get_content_type(file_path);
-        
-        // Open file
-        match fs::File::open(file_path) {
-            Ok(mut file) => {
+        // Handle preview based on type
+        match preview_type {
+            PreviewType::Image => {
+                // Serve image directly with proper content type
+                let file = File::open(file_path).await?;
+                
+                Ok(HttpResponse::Ok()
+                        .content_type(content_type)
+                        .append_header(("Content-Disposition", "inline"))
+                    .streaming(ReaderStream::new(file)))
+            },
+            
+            PreviewType::Video => {
+                // For videos, create a page with video.js player
+                Ok(HttpResponse::Ok()
+                        .content_type("text/html; charset=utf-8")
+                    .body(render_video_preview_page(&preview_metadata, file_path)))
+            },
+            
+            PreviewType::Audio => {
+                // For audio, create a page with audio.js player
+                Ok(HttpResponse::Ok()
+                    .content_type("text/html; charset=utf-8")
+                    .body(render_audio_preview_page(&preview_metadata, file_path)))
+            },
+            
+            PreviewType::Document | PreviewType::Spreadsheet | PreviewType::Presentation => {
+                // For office documents, use Office Online viewer or Google Docs viewer
+                Ok(HttpResponse::Ok()
+                    .content_type("text/html; charset=utf-8")
+                    .body(render_office_preview_page(&preview_metadata, file_path)))
+            },
+            
+            PreviewType::Code | PreviewType::Text => {
+                // For code and text files, show syntax-highlighted preview
+                let mut file = File::open(file_path).await?;
+                
                 let mut content = Vec::new();
-                if let Err(_) = file.read_to_end(&mut content) {
+                if let Err(_) = file.read_to_end(&mut content).await {
                     return Ok(fs.error_page(500, "Error reading file"));
                 }
                 
-                // Check for download parameter or header
-                if req.headers().contains_key("download") || req.uri().to_string().contains("download=") {
-                    // If download is requested, serve file for download
-                    let filename = Path::new(file_path).file_name()
-                        .and_then(|f| f.to_str())
-                        .unwrap_or("download");
-                        
-                    return Ok(HttpResponse::Ok()
-                        .content_type("application/octet-stream")
-                        .append_header(("Content-Disposition", format!("attachment; filename=\"{}\"", filename)))
-                        .body(content));
-                }
-                
-                // Normal preview handling
-                let file_name = Path::new(file_path).file_name()
-                    .and_then(|f| f.to_str())
-                    .unwrap_or("file");
-                
-                // Get file extension
-                let ext = Path::new(file_path)
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .map(|e| e.to_lowercase())
-                    .unwrap_or_default();
-                
-                // Media files: serve directly
-                if content_type.starts_with("image/") || 
-                   content_type.starts_with("video/") || 
-                   content_type.starts_with("audio/") {
-                    return Ok(HttpResponse::Ok()
-                        .content_type(content_type)
-                        .append_header(("Content-Disposition", "inline"))
-                        .body(content));
-                }
-                // PDF files: show in PDF viewer
-                else if content_type == "application/pdf" {
-                    return Ok(HttpResponse::Ok()
-                        .content_type(content_type)
-                        .append_header(("Content-Disposition", format!("inline; filename=\"{}\"", file_name)))
-                        .body(content));
-                }
-                // HTML files: render as web pages
-                else if ext == "html" || ext == "htm" {
-                    // Add a sandbox header for security
-                    let iframe_sandbox = "allow-scripts allow-same-origin";
-                    let html_content = String::from_utf8_lossy(&content);
-                    let encoded_html = urlencoding::encode(&html_content);
-                    let escaped_html = htmlescape::encode_minimal(&html_content);
-                    
-                    // Create a container page that renders the HTML file in a sandboxed iframe
-                    return Ok(HttpResponse::Ok()
-                        .content_type("text/html; charset=utf-8")
-                        .body(format!(r##"<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>HTML Preview: {}</title>
-    <style>
-        body {{ background: #1e293b; color: #f8fafc; font-family: sans-serif; padding: 1rem; margin: 0; }}
-        .preview-header {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; padding: 0.5rem 1rem; background: rgba(15, 23, 42, 0.8); border-radius: 0.5rem; }}
-        .preview-title {{ font-size: 1.2rem; font-weight: bold; }}
-        .preview-info {{ font-size: 0.9rem; opacity: 0.7; }}
-        .preview-actions {{ display: flex; gap: 0.5rem; }}
-        .preview-actions a {{ background: #3b82f6; color: white; text-decoration: none; padding: 0.5rem 1rem; border-radius: 0.25rem; }}
-        .preview-iframe-container {{ position: relative; width: 100%; height: calc(100vh - 80px); border-radius: 0.5rem; overflow: hidden; background: white; }}
-        .preview-iframe {{ width: 100%; height: 100%; border: none; }}
-        .preview-source {{ margin: 0; padding: 1rem; background: #282c34; color: #abb2bf; overflow: auto; height: 100%; border-radius: 0.5rem; white-space: pre-wrap; }}
-    </style>
-</head>
-<body>
-    <div class="preview-header">
-        <div>
-            <div class="preview-title">{}</div>
-            <div class="preview-info">{} bytes - HTML document</div>
-        </div>
-        <div class="preview-actions">
-            <a href="/?p={}">Back to folder</a>
-            <a href="/download?p={}">Download</a>
-            <a href="#" id="toggleView">View Source</a>
-        </div>
-    </div>
-    <div class="preview-iframe-container" id="previewContainer">
-        <iframe src="data:text/html;charset=utf-8,{}" class="preview-iframe" sandbox="{}" id="previewFrame"></iframe>
-    </div>
-    <script>
-        const toggleBtn = document.getElementById('toggleView');
-        const container = document.getElementById('previewContainer');
-        let showingSource = false;
-        
-        toggleBtn.addEventListener('click', function(e) {{
-            e.preventDefault();
-            if (showingSource) {{
-                // Switch to rendered view
-                container.innerHTML = '<iframe src="data:text/html;charset=utf-8,{}" class="preview-iframe" sandbox="{}" id="previewFrame"></iframe>';
-                toggleBtn.textContent = 'View Source';
-            }} else {{
-                // Switch to source code view
-                container.innerHTML = '<pre class="preview-source"><code>{}</code></pre>';
-                toggleBtn.textContent = 'View Rendered';
-            }}
-            showingSource = !showingSource;
-        }});
-    </script>
-</body>
-</html>"##, 
-                        file_name, // Preview title
-                        file_name, // File name
-                        content.len(), // File size in bytes
-                        Path::new(file_path).parent().unwrap_or(Path::new("/")).to_string_lossy(), // Back link
-                        urlencoding::encode(file_path), // Download link
-                        encoded_html, // HTML content for iframe
-                        iframe_sandbox, // Sandbox attributes
-                        encoded_html, // HTML content for iframe (toggle function)
-                        iframe_sandbox, // Sandbox attributes for toggle function
-                        escaped_html // Escaped HTML for source view
-                    )));
-                }
-                // Code and text files: show syntax highlighted preview
-                else if content_type.starts_with("text/") || 
-                        ["js", "py", "rs", "c", "cpp", "h", "java", "go", "rb", "php", "ts", "sh", "css", "json", "xml", "yaml", "yml", "toml"].contains(&ext.as_str()) {
-                    // For text files, show preview with better size limit
-                    let preview_size = std::cmp::min(content.len(), 100 * 1024); // Limit to 100KB for large text files
-                    let preview = if let Ok(text) = String::from_utf8(content[..preview_size].to_vec()) {
-                        if text.len() < content.len() {
-                            format!("{} [truncated - file too large to display completely]", text)
-                        } else {
-                            text
-                        }
-                    } else {
-                        "Binary content (preview not available)".to_string()
-                    };
-                    
-                    // Create syntax-highlighted preview based on file type
-                    let lang_class = match ext.as_str() {
-                        "js" => "javascript",
-                        "py" => "python",
-                        "rs" => "rust",
-                        "c" | "cpp" | "h" => "c",
-                        "java" => "java",
-                        "go" => "go",
-                        "rb" => "ruby",
-                        "php" => "php",
-                        "ts" => "typescript",
-                        "sh" => "bash",
-                        "html" => "html",
-                        "css" => "css",
-                        "json" => "json",
-                        "xml" => "xml",
-                        "yaml" | "yml" => "yaml",
-                        "toml" => "toml",
-                        _ => "",
-                    };
-                    
-                    // Return text preview with file info
-                    return Ok(HttpResponse::Ok()
-                        .content_type("text/html; charset=utf-8")
-                        .body(format!(r#"<!DOCTYPE html>
-                        <html lang="en">
-                        <head>
-                            <meta charset="UTF-8">
-                            <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                            <title>Preview: {}</title>
-                            <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.7.0/styles/atom-one-dark.min.css">
-                            <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.7.0/highlight.min.js"></script>
-                            <style>
-                                body {{ background: #1e293b; color: #f8fafc; font-family: monospace; padding: 1rem; margin: 0; }}
-                                pre {{ margin: 0; padding: 1rem; border-radius: 0.5rem; max-height: 80vh; overflow: auto; }}
-                                .preview-header {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; }}
-                                .preview-title {{ font-size: 1.2rem; font-weight: bold; }}
-                                .preview-info {{ font-size: 0.9rem; opacity: 0.7; }}
-                                .preview-actions {{ display: flex; gap: 0.5rem; }}
-                                .preview-actions a {{ background: #3b82f6; color: white; text-decoration: none; padding: 0.5rem 1rem; border-radius: 0.25rem; }}
-                            </style>
-                        </head>
-                        <body>
-                            <div class="preview-header">
-                                <div>
-                                    <div class="preview-title">{}</div>
-                                    <div class="preview-info">{} bytes - {}</div>
-                                </div>
-                                <div class="preview-actions">
-                                    <a href="/?p={}">Back to folder</a>
-                                    <a href="/download?p={}">Download</a>
-                                </div>
-                            </div>
-                            <pre><code class="{}">{}</code></pre>
-                            <script>hljs.highlightAll();</script>
-                        </body>
-                        </html>
-                        "#, 
-                        file_name, // Preview title
-                        file_name, // File name
-                        content.len(), // File size in bytes
-                        content_type, // Content type
-                        Path::new(file_path).parent().unwrap_or(Path::new("/")).to_string_lossy(), // Back link
-                        urlencoding::encode(file_path), // Download link
-                        lang_class, // Language for syntax highlighting
-                        htmlescape::encode_minimal(&preview) // Escaped content
-                    )));
-                }
-                // Other files: show binary preview notice with download option
-                else {
-                    return Ok(HttpResponse::Ok()
-                        .content_type("text/html; charset=utf-8")
-                        .body(format!(r#"<!DOCTYPE html>
-                        <html lang="en">
-                        <head>
-                            <meta charset="UTF-8">
-                            <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                            <title>Preview: {}</title>
-                            <style>
-                                body {{ background: #1e293b; color: #f8fafc; font-family: sans-serif; padding: 2rem; margin: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 80vh; text-align: center; }}
-                                .preview-container {{ background: rgba(15, 23, 42, 0.6); padding: 2rem; border-radius: 1rem; max-width: 600px; width: 100%; }}
-                                .preview-icon {{ font-size: 4rem; margin-bottom: 1.5rem; color: #3b82f6; }}
-                                .preview-title {{ font-size: 1.5rem; font-weight: bold; margin-bottom: 0.5rem; }}
-                                .preview-info {{ font-size: 1rem; opacity: 0.7; margin-bottom: 2rem; }}
-                                .preview-actions {{ display: flex; gap: 1rem; justify-content: center; }}
-                                .preview-btn {{ background: #3b82f6; color: white; text-decoration: none; padding: 0.75rem 1.5rem; border-radius: 0.5rem; font-weight: bold; display: inline-flex; align-items: center; transition: all 0.3s; }}
-                                .preview-btn:hover {{ transform: translateY(-2px); background: #2563eb; }}
-                                .preview-btn svg {{ width: 1.25rem; height: 1.25rem; margin-right: 0.5rem; }}
-                            </style>
-                        </head>
-                        <body>
-                            <div class="preview-container">
-                                <div class="preview-icon">📄</div>
-                                <div class="preview-title">{}</div>
-                                <div class="preview-info">{} bytes - {}</div>
-                                <div class="preview-actions">
-                                    <a href="/?p={}" class="preview-btn">
-                                        <svg viewBox="0 0 24 24"><path fill="currentColor" d="M20,11V13H8L13.5,18.5L12.08,19.92L4.16,12L12.08,4.08L13.5,5.5L8,11H20Z"/></svg>
-                                        Back to folder
-                                    </a>
-                                    <a href="/download?p={}" class="preview-btn">
-                                        <svg viewBox="0 0 24 24"><path fill="currentColor" d="M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z"/></svg>
-                                        Download
-                                    </a>
-                                </div>
-                            </div>
-                        </body>
-                        </html>
-                        "#, 
-                        file_name, // Preview title
-                        file_name, // File name
-                        content.len(), // File size in bytes
-                        content_type, // Content type
-                        Path::new(file_path).parent().unwrap_or(Path::new("/")).to_string_lossy(), // Back link
-                        urlencoding::encode(file_path) // Download link
-                    )));
-                }
+                Ok(HttpResponse::Ok()
+                    .content_type("text/html; charset=utf-8")
+                    .body(render_code_preview_page(&preview_metadata, &content)))
             },
-            Err(_) => Ok(fs.error_page(500, "Error opening file"))
+            
+            PreviewType::Pdf => {
+                // For PDFs, use PDF.js viewer
+                Ok(HttpResponse::Ok()
+                        .content_type("text/html; charset=utf-8")
+                    .body(render_pdf_preview_page(&preview_metadata, file_path)))
+            },
+            
+            PreviewType::Model3D => {
+                // For 3D models, use Three.js viewer
+                Ok(HttpResponse::Ok()
+                        .content_type("text/html; charset=utf-8")
+                    .body(render_3d_preview_page(&preview_metadata, file_path)))
+            },
+            
+            _ => {
+                // For other types, show info page with download option
+                Ok(HttpResponse::Ok()
+                    .content_type("text/html; charset=utf-8")
+                    .body(render_preview_info_page(&preview_metadata, file_path)))
+            }
         }
     } else {
         Ok(fs.error_page(400, "No file specified"))
@@ -652,7 +585,7 @@ fn create_zip_from_dir<W: Write + std::io::Seek>(
         
         if path.is_file() {
             zip.start_file(name.to_string(), options)?;
-            let mut file = File::open(path)?;
+            let mut file = std::fs::File::open(path)?;
             let mut buffer = Vec::new();
             file.read_to_end(&mut buffer)?;
             zip.write_all(&buffer)?;
@@ -943,4 +876,1093 @@ pub async fn download_file(
     } else {
         Ok(fs.error_page(400, "No file specified"))
     }
+}
+
+// Add render functions for previews
+fn render_preview_info_page(metadata: &PreviewMetadata, file_path: &str) -> String {
+    format!(r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Preview: {}</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+    <style>
+        :root {{
+            --primary: #3b82f6;
+            --primary-dark: #2563eb;
+            --bg: #1e293b;
+            --text: #f8fafc;
+            --text-secondary: #94a3b8;
+            --card-bg: rgba(15, 23, 42, 0.6);
+        }}
+        body {{
+            background: var(--bg);
+            color: var(--text);
+            font-family: 'Inter', sans-serif;
+            padding: 2rem;
+            margin: 0;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }}
+        .preview-container {{
+            background: var(--card-bg);
+            padding: 2rem;
+            border-radius: 1rem;
+            max-width: 600px;
+            width: 100%;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+        }}
+        .preview-icon {{
+            font-size: 4rem;
+            margin-bottom: 1.5rem;
+            color: var(--primary);
+            text-align: center;
+        }}
+        .preview-title {{
+            font-size: 1.5rem;
+            font-weight: 600;
+            margin-bottom: 0.5rem;
+            text-align: center;
+        }}
+        .preview-info {{
+            font-size: 1rem;
+            color: var(--text-secondary);
+            margin-bottom: 2rem;
+            text-align: center;
+        }}
+        .preview-actions {{
+            display: flex;
+            gap: 1rem;
+            justify-content: center;
+        }}
+        .preview-btn {{
+            background: var(--primary);
+            color: white;
+            text-decoration: none;
+            padding: 0.75rem 1.5rem;
+            border-radius: 0.5rem;
+            font-weight: 500;
+            display: inline-flex;
+            align-items: center;
+            transition: all 0.3s;
+        }}
+        .preview-btn:hover {{
+            background: var(--primary-dark);
+            transform: translateY(-2px);
+        }}
+        .preview-btn svg {{
+            width: 1.25rem;
+            height: 1.25rem;
+            margin-right: 0.5rem;
+        }}
+    </style>
+</head>
+<body>
+    <div class="preview-container">
+        <div class="preview-icon">📄</div>
+        <div class="preview-title">{}</div>
+        <div class="preview-info">{} bytes - {}</div>
+        <div class="preview-actions">
+            <a href="/?p={}" class="preview-btn">
+                <svg viewBox="0 0 24 24"><path fill="currentColor" d="M20,11V13H8L13.5,18.5L12.08,19.92L4.16,12L12.08,4.08L13.5,5.5L8,11H20Z"/></svg>
+                Back to folder
+            </a>
+            <a href="/download?p={}" class="preview-btn">
+                <svg viewBox="0 0 24 24"><path fill="currentColor" d="M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z"/></svg>
+                Download
+            </a>
+        </div>
+    </div>
+</body>
+</html>"#,
+        metadata.name,
+        metadata.name,
+        metadata.size,
+        metadata.content_type,
+        Path::new(file_path).parent().unwrap_or(Path::new("/")).to_string_lossy(),
+        urlencoding::encode(file_path)
+    )
+}
+
+fn render_video_preview_page(metadata: &PreviewMetadata, file_path: &str) -> String {
+    format!(r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Video Preview: {}</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+    <link href="https://vjs.zencdn.net/7.20.3/video-js.css" rel="stylesheet" />
+    <style>
+        :root {{
+            --primary: #3b82f6;
+            --bg: #1e293b;
+            --text: #f8fafc;
+            --text-secondary: #94a3b8;
+        }}
+        body {{
+            background: var(--bg);
+            color: var(--text);
+            font-family: 'Inter', sans-serif;
+            padding: 2rem;
+            margin: 0;
+        }}
+        .preview-header {{
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1rem;
+        }}
+        .preview-title {{
+            font-size: 1.25rem;
+            font-weight: 600;
+        }}
+        .preview-info {{
+            color: var(--text-secondary);
+            font-size: 0.875rem;
+        }}
+        .preview-actions {{
+            display: flex;
+            gap: 0.5rem;
+        }}
+        .preview-btn {{
+            background: var(--primary);
+            color: white;
+            text-decoration: none;
+            padding: 0.5rem 1rem;
+            border-radius: 0.375rem;
+            font-size: 0.875rem;
+            font-weight: 500;
+            display: inline-flex;
+            align-items: center;
+            transition: all 0.2s;
+        }}
+        .preview-btn:hover {{
+            opacity: 0.9;
+        }}
+        .video-container {{
+            position: relative;
+            width: 100%;
+            max-width: 1280px;
+            margin: 0 auto;
+            border-radius: 0.5rem;
+            overflow: hidden;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+        }}
+        .video-js {{
+            width: 100%;
+            height: calc(100vh - 150px);
+            min-height: 360px;
+        }}
+    </style>
+</head>
+<body>
+    <div class="preview-header">
+        <div>
+            <div class="preview-title">{}</div>
+            <div class="preview-info">{} bytes - {}</div>
+        </div>
+        <div class="preview-actions">
+            <a href="/?p={}" class="preview-btn">Back to folder</a>
+            <a href="/download?p={}" class="preview-btn">Download</a>
+        </div>
+    </div>
+    <div class="video-container">
+        <video id="preview-video" class="video-js vjs-big-play-centered" controls preload="auto">
+            <source src="{}" type="{}">
+            <p class="vjs-no-js">
+                To view this video please enable JavaScript, and consider upgrading to a web browser that
+                <a href="https://videojs.com/html5-video-support/" target="_blank">supports HTML5 video</a>
+            </p>
+        </video>
+    </div>
+    <script src="https://vjs.zencdn.net/7.20.3/video.min.js"></script>
+    <script>
+        videojs('preview-video', {{
+            fluid: true,
+            playbackRates: [0.5, 1, 1.5, 2],
+            controlBar: {{
+                children: [
+                    'playToggle',
+                    'volumePanel',
+                    'currentTimeDisplay',
+                    'timeDivider',
+                    'durationDisplay',
+                    'progressControl',
+                    'playbackRateMenuButton',
+                    'fullscreenToggle'
+                ]
+            }}
+        }});
+    </script>
+</body>
+</html>"#,
+        metadata.name,
+        metadata.name,
+        metadata.size,
+        metadata.content_type,
+        Path::new(file_path).parent().unwrap_or(Path::new("/")).to_string_lossy(),
+        urlencoding::encode(file_path),
+        file_path,
+        metadata.content_type
+    )
+}
+
+fn render_audio_preview_page(metadata: &PreviewMetadata, file_path: &str) -> String {
+    format!(r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Audio Preview: {}</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/plyr/3.7.2/plyr.css" rel="stylesheet" />
+    <style>
+        :root {{
+            --primary: #3b82f6;
+            --bg: #1e293b;
+            --text: #f8fafc;
+            --text-secondary: #94a3b8;
+            --card-bg: rgba(15, 23, 42, 0.6);
+        }}
+        body {{
+            background: var(--bg);
+            color: var(--text);
+            font-family: 'Inter', sans-serif;
+            padding: 2rem;
+            margin: 0;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }}
+        .preview-header {{
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 2rem;
+        }}
+        .preview-title {{
+            font-size: 1.25rem;
+            font-weight: 600;
+        }}
+        .preview-info {{
+            color: var(--text-secondary);
+            font-size: 0.875rem;
+        }}
+        .preview-actions {{
+            display: flex;
+            gap: 0.5rem;
+        }}
+        .preview-btn {{
+            background: var(--primary);
+            color: white;
+            text-decoration: none;
+            padding: 0.5rem 1rem;
+            border-radius: 0.375rem;
+            font-size: 0.875rem;
+            font-weight: 500;
+            display: inline-flex;
+            align-items: center;
+            transition: all 0.2s;
+        }}
+        .preview-btn:hover {{
+            opacity: 0.9;
+        }}
+        .audio-container {{
+            background: var(--card-bg);
+            padding: 2rem;
+            border-radius: 1rem;
+            max-width: 800px;
+            width: 100%;
+            margin: 0 auto;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+        }}
+        .plyr {{
+            border-radius: 0.5rem;
+            overflow: hidden;
+        }}
+        .plyr--audio .plyr__controls {{
+            background: rgba(255, 255, 255, 0.1);
+            color: var(--text);
+            padding: 1.5rem;
+        }}
+    </style>
+</head>
+<body>
+    <div class="preview-header">
+        <div>
+            <div class="preview-title">{}</div>
+            <div class="preview-info">{} bytes - {}</div>
+        </div>
+        <div class="preview-actions">
+            <a href="/?p={}" class="preview-btn">Back to folder</a>
+            <a href="/download?p={}" class="preview-btn">Download</a>
+        </div>
+    </div>
+    <div class="audio-container">
+        <audio id="player" controls>
+            <source src="{}" type="{}">
+            Your browser does not support the audio element.
+        </audio>
+    </div>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/plyr/3.7.2/plyr.min.js"></script>
+    <script>
+        const player = new Plyr('#player', {{
+            controls: [
+                'play',
+                'progress',
+                'current-time',
+                'duration',
+                'mute',
+                'volume',
+                'download'
+            ]
+        }});
+    </script>
+</body>
+</html>"#,
+        metadata.name,
+        metadata.name,
+        metadata.size,
+        metadata.content_type,
+        Path::new(file_path).parent().unwrap_or(Path::new("/")).to_string_lossy(),
+        urlencoding::encode(file_path),
+        file_path,
+        metadata.content_type
+    )
+}
+
+fn render_code_preview_page(metadata: &PreviewMetadata, content: &[u8]) -> String {
+    // Get language class for syntax highlighting
+    let lang_class = match metadata.extension.as_str() {
+        "js" | "jsx" => "javascript",
+        "ts" | "tsx" => "typescript",
+        "py" => "python",
+        "rs" => "rust",
+        "c" | "cpp" | "h" => "cpp",
+        "java" => "java",
+        "go" => "go",
+        "rb" => "ruby",
+        "php" => "php",
+        "sh" | "bash" | "zsh" | "fish" => "bash",
+        "html" | "htm" => "html",
+        "css" | "scss" | "less" | "sass" => "css",
+        "json" => "json",
+        "xml" => "xml",
+        "yaml" | "yml" => "yaml",
+        "toml" => "toml",
+        "md" | "markdown" => "markdown",
+        "sql" => "sql",
+        "swift" => "swift",
+        "kt" | "kts" => "kotlin",
+        "dart" => "dart",
+        "lua" => "lua",
+        "r" => "r",
+        "pl" => "perl",
+        "cs" => "csharp",
+        "fs" | "fsx" => "fsharp",
+        _ => "plaintext",
+    };
+
+    // For text files, show preview with better size limit
+    let preview_size = std::cmp::min(content.len(), 500 * 1024); // Limit to 500KB for large text files
+    let preview_text = if let Ok(text) = String::from_utf8(content[..preview_size].to_vec()) {
+        if text.len() < content.len() {
+            format!("{}\n\n[File truncated - too large to display completely]", text)
+        } else {
+            text
+        }
+    } else {
+        "Binary content (preview not available)".to_string()
+    };
+
+    format!(r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Code Preview: {}</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.7.0/styles/github-dark.min.css" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.7.0/highlight.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.7.0/languages/{}.min.js"></script>
+    <style>
+        :root {{
+            --primary: #3b82f6;
+            --bg: #1e293b;
+            --text: #f8fafc;
+            --text-secondary: #94a3b8;
+            --code-bg: #282c34;
+        }}
+        body {{
+            background: var(--bg);
+            color: var(--text);
+            font-family: 'Inter', sans-serif;
+            padding: 2rem;
+            margin: 0;
+            line-height: 1.5;
+        }}
+        .preview-header {{
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1rem;
+            position: sticky;
+            top: 0;
+            background: var(--bg);
+            padding: 1rem 0;
+            z-index: 10;
+        }}
+        .preview-title {{
+            font-size: 1.25rem;
+            font-weight: 600;
+        }}
+        .preview-info {{
+            color: var(--text-secondary);
+            font-size: 0.875rem;
+        }}
+        .preview-actions {{
+            display: flex;
+            gap: 0.5rem;
+        }}
+        .preview-btn {{
+            background: var(--primary);
+            color: white;
+            text-decoration: none;
+            padding: 0.5rem 1rem;
+            border-radius: 0.375rem;
+            font-size: 0.875rem;
+            font-weight: 500;
+            display: inline-flex;
+            align-items: center;
+            transition: all 0.2s;
+        }}
+        .preview-btn:hover {{
+            opacity: 0.9;
+        }}
+        .code-container {{
+            background: var(--code-bg);
+            border-radius: 0.5rem;
+            overflow: hidden;
+            margin: 0;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+        }}
+        pre {{
+            margin: 0;
+            padding: 1.5rem;
+            overflow-x: auto;
+        }}
+        code {{
+            font-family: 'Fira Code', monospace !important;
+            font-size: 0.9rem !important;
+            line-height: 1.5 !important;
+        }}
+        .hljs {{
+            background: transparent !important;
+            padding: 0 !important;
+        }}
+        .line-numbers {{
+            position: absolute;
+            left: 0;
+            top: 0;
+            padding: 1.5rem 0.5rem;
+            color: var(--text-secondary);
+            background: rgba(0, 0, 0, 0.2);
+            text-align: right;
+            user-select: none;
+        }}
+    </style>
+</head>
+<body>
+    <div class="preview-header">
+        <div>
+            <div class="preview-title">{}</div>
+            <div class="preview-info">{} bytes - {}</div>
+        </div>
+        <div class="preview-actions">
+            <a href="/?p={}" class="preview-btn">Back to folder</a>
+            <a href="/download?p={}" class="preview-btn">Download</a>
+            <button id="copyBtn" class="preview-btn">Copy Code</button>
+        </div>
+    </div>
+    <div class="code-container">
+        <pre><code class="language-{}">{}</code></pre>
+    </div>
+    <script>
+        hljs.highlightAll();
+        
+        // Add copy functionality
+        document.getElementById('copyBtn').addEventListener('click', function() {{
+            const code = document.querySelector('code').innerText;
+            navigator.clipboard.writeText(code).then(() => {{
+                this.textContent = 'Copied!';
+                setTimeout(() => this.textContent = 'Copy Code', 2000);
+            }});
+        }});
+    </script>
+</body>
+</html>"#,
+        metadata.name,
+        lang_class,
+        metadata.name,
+        metadata.size,
+        metadata.content_type,
+        Path::new(&metadata.name).parent().unwrap_or(Path::new("/")).to_string_lossy(),
+        urlencoding::encode(&metadata.name),
+        lang_class,
+        htmlescape::encode_minimal(&preview_text)
+    )
+}
+
+fn render_pdf_preview_page(metadata: &PreviewMetadata, file_path: &str) -> String {
+    format!(r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PDF Preview: {}</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js"></script>
+    <style>
+        :root {{
+            --primary: #3b82f6;
+            --bg: #1e293b;
+            --text: #f8fafc;
+            --text-secondary: #94a3b8;
+        }}
+        body {{
+            background: var(--bg);
+            color: var(--text);
+            font-family: 'Inter', sans-serif;
+            padding: 2rem;
+            margin: 0;
+        }}
+        .preview-header {{
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1rem;
+            position: sticky;
+            top: 0;
+            background: var(--bg);
+            padding: 1rem 0;
+            z-index: 10;
+        }}
+        .preview-title {{
+            font-size: 1.25rem;
+            font-weight: 600;
+        }}
+        .preview-info {{
+            color: var(--text-secondary);
+            font-size: 0.875rem;
+        }}
+        .preview-actions {{
+            display: flex;
+            gap: 0.5rem;
+        }}
+        .preview-btn {{
+            background: var(--primary);
+            color: white;
+            text-decoration: none;
+            padding: 0.5rem 1rem;
+            border-radius: 0.375rem;
+            font-size: 0.875rem;
+            font-weight: 500;
+            display: inline-flex;
+            align-items: center;
+            transition: all 0.2s;
+        }}
+        .preview-btn:hover {{
+            opacity: 0.9;
+        }}
+        #pdf-container {{
+            background: white;
+            padding: 2rem;
+            border-radius: 0.5rem;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            margin: 0 auto;
+            max-width: 1000px;
+        }}
+        .pdf-controls {{
+            display: flex;
+            justify-content: center;
+            gap: 1rem;
+            margin-bottom: 1rem;
+        }}
+        #page-num {{
+            background: rgba(255, 255, 255, 0.1);
+            border: none;
+            color: var(--text);
+            padding: 0.25rem 0.5rem;
+            border-radius: 0.25rem;
+            width: 4rem;
+            text-align: center;
+        }}
+        canvas {{
+            max-width: 100%;
+            height: auto;
+        }}
+        #loading {{
+            text-align: center;
+            padding: 2rem;
+            color: var(--text-secondary);
+        }}
+    </style>
+</head>
+<body>
+    <div class="preview-header">
+        <div>
+            <div class="preview-title">{}</div>
+            <div class="preview-info">{} bytes - {}</div>
+        </div>
+        <div class="preview-actions">
+            <a href="/?p={}" class="preview-btn">Back to folder</a>
+            <a href="/download?p={}" class="preview-btn">Download</a>
+        </div>
+    </div>
+    <div class="pdf-controls">
+        <button id="prev" class="preview-btn">Previous</button>
+        <div style="display: flex; align-items: center; gap: 0.5rem;">
+            <span>Page:</span>
+            <input type="number" id="page-num" min="1" value="1">
+            <span>of <span id="page-count">0</span></span>
+        </div>
+        <button id="next" class="preview-btn">Next</button>
+    </div>
+    <div id="pdf-container">
+        <div id="loading">Loading PDF...</div>
+        <canvas id="pdf-render"></canvas>
+    </div>
+    <script>
+        // Configure PDF.js worker
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.worker.min.js';
+        
+        let pdfDoc = null,
+            pageNum = 1,
+            pageRendering = false,
+            pageNumPending = null,
+            scale = 1.5;
+            
+        const canvas = document.getElementById('pdf-render'),
+              ctx = canvas.getContext('2d'),
+              loading = document.getElementById('loading');
+        
+        function renderPage(num) {{
+            pageRendering = true;
+            pdfDoc.getPage(num).then(function(page) {{
+                const viewport = page.getViewport({{scale: scale}});
+                canvas.height = viewport.height;
+                canvas.width = viewport.width;
+                
+                const renderContext = {{
+                    canvasContext: ctx,
+                    viewport: viewport
+                }};
+                
+                loading.style.display = 'none';
+                canvas.style.display = 'block';
+                
+                const renderTask = page.render(renderContext);
+                renderTask.promise.then(function() {{
+                    pageRendering = false;
+                    if (pageNumPending !== null) {{
+                        renderPage(pageNumPending);
+                        pageNumPending = null;
+                    }}
+                }});
+            }});
+            
+            document.getElementById('page-num').value = num;
+        }}
+        
+        function queueRenderPage(num) {{
+            if (pageRendering) {{
+                pageNumPending = num;
+            }} else {{
+                renderPage(num);
+            }}
+        }}
+        
+        function onPrevPage() {{
+            if (pageNum <= 1) return;
+            pageNum--;
+            queueRenderPage(pageNum);
+        }}
+        
+        function onNextPage() {{
+            if (pageNum >= pdfDoc.numPages) return;
+            pageNum++;
+            queueRenderPage(pageNum);
+        }}
+        
+        // Load the PDF
+        pdfjsLib.getDocument('{}').promise.then(function(pdfDoc_) {{
+            pdfDoc = pdfDoc_;
+            document.getElementById('page-count').textContent = pdfDoc.numPages;
+            renderPage(pageNum);
+        }});
+        
+        document.getElementById('prev').addEventListener('click', onPrevPage);
+        document.getElementById('next').addEventListener('click', onNextPage);
+        
+        // Handle manual page input
+        document.getElementById('page-num').addEventListener('change', function() {{
+            const num = parseInt(this.value);
+            if (num && num > 0 && num <= pdfDoc.numPages) {{
+                pageNum = num;
+                queueRenderPage(num);
+            }}
+        }});
+    </script>
+</body>
+</html>"#,
+        metadata.name,
+        metadata.name,
+        metadata.size,
+        metadata.content_type,
+        Path::new(&metadata.name).parent().unwrap_or(Path::new("/")).to_string_lossy(),
+        urlencoding::encode(&metadata.name),
+        file_path
+    )
+}
+
+fn render_office_preview_page(metadata: &PreviewMetadata, file_path: &str) -> String {
+    // Get the absolute URL for the file
+    let file_url = format!("{}{}", "http://localhost:8080", file_path); // Replace with actual domain
+
+    format!(r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Document Preview: {}</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+    <style>
+        :root {{
+            --primary: #3b82f6;
+            --bg: #1e293b;
+            --text: #f8fafc;
+            --text-secondary: #94a3b8;
+        }}
+        body {{
+            background: var(--bg);
+            color: var(--text);
+            font-family: 'Inter', sans-serif;
+            padding: 2rem;
+            margin: 0;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }}
+        .preview-header {{
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1rem;
+        }}
+        .preview-title {{
+            font-size: 1.25rem;
+            font-weight: 600;
+        }}
+        .preview-info {{
+            color: var(--text-secondary);
+            font-size: 0.875rem;
+        }}
+        .preview-actions {{
+            display: flex;
+            gap: 0.5rem;
+        }}
+        .preview-btn {{
+            background: var(--primary);
+            color: white;
+            text-decoration: none;
+            padding: 0.5rem 1rem;
+            border-radius: 0.375rem;
+            font-size: 0.875rem;
+            font-weight: 500;
+            display: inline-flex;
+            align-items: center;
+            transition: all 0.2s;
+        }}
+        .preview-btn:hover {{
+            opacity: 0.9;
+        }}
+        .preview-container {{
+            flex: 1;
+            background: white;
+            border-radius: 0.5rem;
+            overflow: hidden;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+        }}
+        iframe {{
+            width: 100%;
+            height: 100%;
+            border: none;
+        }}
+    </style>
+</head>
+<body>
+    <div class="preview-header">
+        <div>
+            <div class="preview-title">{}</div>
+            <div class="preview-info">{} bytes - {}</div>
+        </div>
+        <div class="preview-actions">
+            <a href="/?p={}" class="preview-btn">Back to folder</a>
+            <a href="/download?p={}" class="preview-btn">Download</a>
+        </div>
+    </div>
+    <div class="preview-container">
+        <iframe src="https://view.officeapps.live.com/op/embed.aspx?src={}" frameborder="0" allowfullscreen="true"></iframe>
+    </div>
+</body>
+</html>"#,
+        metadata.name,
+        metadata.name,
+        metadata.size,
+        metadata.content_type,
+        Path::new(&metadata.name).parent().unwrap_or(Path::new("/")).to_string_lossy(),
+        urlencoding::encode(&metadata.name),
+        urlencoding::encode(&file_url)
+    )
+}
+
+fn render_3d_preview_page(metadata: &PreviewMetadata, file_path: &str) -> String {
+    format!(r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Preview: {}</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/OBJLoader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/STLLoader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/FBXLoader.js"></script>
+    <style>
+        :root {{
+            --primary: #3b82f6;
+            --bg: #1e293b;
+            --text: #f8fafc;
+            --text-secondary: #94a3b8;
+        }}
+        body {{
+            background: var(--bg);
+            color: var(--text);
+            font-family: 'Inter', sans-serif;
+            padding: 2rem;
+            margin: 0;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }}
+        .preview-header {{
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1rem;
+        }}
+        .preview-title {{
+            font-size: 1.25rem;
+            font-weight: 600;
+        }}
+        .preview-info {{
+            color: var(--text-secondary);
+            font-size: 0.875rem;
+        }}
+        .preview-actions {{
+            display: flex;
+            gap: 0.5rem;
+        }}
+        .preview-btn {{
+            background: var(--primary);
+            color: white;
+            text-decoration: none;
+            padding: 0.5rem 1rem;
+            border-radius: 0.375rem;
+            font-size: 0.875rem;
+            font-weight: 500;
+            display: inline-flex;
+            align-items: center;
+            transition: all 0.2s;
+        }}
+        .preview-btn:hover {{
+            opacity: 0.9;
+        }}
+        #model-container {{
+            flex: 1;
+            background: #000;
+            border-radius: 0.5rem;
+            overflow: hidden;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+        }}
+        #loading {{
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: var(--text);
+            font-size: 1.25rem;
+            text-align: center;
+        }}
+        .controls-info {{
+            position: absolute;
+            bottom: 1rem;
+            left: 1rem;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 0.5rem 1rem;
+            border-radius: 0.5rem;
+            font-size: 0.875rem;
+            color: var(--text);
+        }}
+    </style>
+</head>
+<body>
+    <div class="preview-header">
+        <div>
+            <div class="preview-title">{}</div>
+            <div class="preview-info">{} bytes - {}</div>
+        </div>
+        <div class="preview-actions">
+            <a href="/?p={}" class="preview-btn">Back to folder</a>
+            <a href="/download?p={}" class="preview-btn">Download</a>
+        </div>
+    </div>
+    <div id="model-container">
+        <div id="loading">Loading 3D model...</div>
+        <div class="controls-info">
+            Left click + drag: Rotate | Right click + drag: Pan | Scroll: Zoom
+        </div>
+    </div>
+    <script>
+        let scene, camera, renderer, controls, model;
+        
+        function init() {{
+            // Create scene
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x000000);
+            
+            // Create camera
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.z = 5;
+            
+            // Create renderer
+            renderer = new THREE.WebGLRenderer({{ antialias: true }});
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.getElementById('model-container').appendChild(renderer.domElement);
+            
+            // Add lights
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+            scene.add(ambientLight);
+            
+            const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            directionalLight.position.set(0, 1, 1);
+            scene.add(directionalLight);
+            
+            // Add controls
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+            
+            // Load model based on file extension
+            const extension = '{}';
+            const modelPath = '{}';
+            
+            switch(extension.toLowerCase()) {{
+                case 'obj':
+                    const objLoader = new THREE.OBJLoader();
+                    objLoader.load(modelPath, onModelLoad, onProgress, onError);
+                    break;
+                    
+                case 'stl':
+                    const stlLoader = new THREE.STLLoader();
+                    stlLoader.load(modelPath, function(geometry) {{
+                        const material = new THREE.MeshPhongMaterial({{ color: 0xaaaaaa }});
+                        const mesh = new THREE.Mesh(geometry, material);
+                        onModelLoad(mesh);
+                    }}, onProgress, onError);
+                    break;
+                    
+                case 'gltf':
+                case 'glb':
+                    const gltfLoader = new THREE.GLTFLoader();
+                    gltfLoader.load(modelPath, function(gltf) {{
+                        onModelLoad(gltf.scene);
+                    }}, onProgress, onError);
+                    break;
+                    
+                case 'fbx':
+                    const fbxLoader = new THREE.FBXLoader();
+                    fbxLoader.load(modelPath, onModelLoad, onProgress, onError);
+                    break;
+            }}
+            
+            // Handle window resize
+            window.addEventListener('resize', onWindowResize, false);
+        }}
+        
+        function onModelLoad(loadedModel) {{
+            model = loadedModel;
+            scene.add(model);
+            
+            // Center and scale model
+            const box = new THREE.Box3().setFromObject(model);
+            const center = box.getCenter(new THREE.Vector3());
+            const size = box.getSize(new THREE.Vector3());
+            
+            const maxDim = Math.max(size.x, size.y, size.z);
+            const scale = 3 / maxDim;
+            model.scale.multiplyScalar(scale);
+            
+            model.position.sub(center.multiplyScalar(scale));
+            
+            // Hide loading message
+            document.getElementById('loading').style.display = 'none';
+        }}
+        
+        function onProgress(xhr) {{
+            const percentComplete = xhr.loaded / xhr.total * 100;
+            document.getElementById('loading').textContent = `Loading... ${{Math.round(percentComplete)}}%`;
+        }}
+        
+        function onError(error) {{
+            console.error('Error loading 3D model:', error);
+            document.getElementById('loading').textContent = 'Error loading 3D model';
+        }}
+        
+        function onWindowResize() {{
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }}
+        
+        function animate() {{
+            requestAnimationFrame(animate);
+            controls.update();
+            renderer.render(scene, camera);
+        }}
+        
+        init();
+        animate();
+    </script>
+</body>
+</html>"#,
+        metadata.name,
+        metadata.name,
+        metadata.size,
+        metadata.content_type,
+        Path::new(&metadata.name).parent().unwrap_or(Path::new("/")).to_string_lossy(),
+        urlencoding::encode(&metadata.name),
+        metadata.extension,
+        file_path
+    )
 }

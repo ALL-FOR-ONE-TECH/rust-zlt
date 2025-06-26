@@ -162,10 +162,6 @@ async fn main() -> std::io::Result<()> {
         let public_url = setup_ngrok_tunnel(config_clone.port).await;
         if !public_url.is_empty() {
             info!("Accessible at {}", public_url);
-            
-            // Start connectivity monitor
-            let mut monitor = ConnectivityMonitor::new(config_clone.port);
-            monitor.start_monitoring().await;
         } else {
             error!("Initial tunnel setup failed");
         }
