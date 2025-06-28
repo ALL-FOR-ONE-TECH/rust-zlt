@@ -2,9 +2,14 @@ use aes_gcm::{aead::{Aead, KeyInit, AeadCore}, Aes256Gcm};
 use aes_gcm::aead::generic_array::GenericArray;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use argon2::{self, password_hash::{SaltString, rand_core::OsRng}};
-use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
+use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce, XChaCha20Poly1305, XNonce};
 use thiserror::Error;
 use zeroize::Zeroize;
+use hmac::{Hmac, Mac, digest::KeyInit as HmacKeyInit};
+use sha2::Sha256;
+use ed25519_dalek::{SigningKey, VerifyingKey, Signature, Signer, Verifier};
+use scrypt::{scrypt, Params as ScryptParams};
+use rand::RngCore;
 
 #[derive(Error, Debug)]
 #[allow(dead_code)]
@@ -19,9 +24,129 @@ pub enum EncryptionError {
     InvalidDataLength,
     #[error("Hash error: {0}")]
     HashError(String),
+    #[error("Signature error: {0}")]
+    SignatureError(String),
+    #[error("HMAC error: {0}")]
+    HmacError(String),
+    #[error("Key derivation error: {0}")]
+    KeyDerivationError(String),
 }
 
-// Secure key derivation using Argon2
+// Ed25519 key generation
+#[allow(dead_code)]
+pub fn generate_keypair() -> Result<(Vec<u8>, Vec<u8>), EncryptionError> {
+    let mut rng = rand::thread_rng();
+    let mut secret_bytes = [0u8; 32];
+    rng.fill_bytes(&mut secret_bytes);
+    let signing_key = SigningKey::from_bytes(&secret_bytes);
+    let verifying_key = VerifyingKey::from(&signing_key);
+    
+    Ok((signing_key.to_bytes().to_vec(), verifying_key.to_bytes().to_vec()))
+}
+
+// Ed25519 signing
+#[allow(dead_code)]
+pub fn sign_message(message: &[u8], private_key: &[u8]) -> Result<Vec<u8>, EncryptionError> {
+    let private_key: [u8; 32] = private_key.try_into().map_err(|_| {
+        EncryptionError::SignatureError("Invalid private key length".to_string())
+    })?;
+    
+    let signing_key = SigningKey::from_bytes(&private_key);
+    let signature = signing_key.sign(message);
+    Ok(signature.to_bytes().to_vec())
+}
+
+// Ed25519 signature verification
+#[allow(dead_code)]
+pub fn verify_signature(message: &[u8], signature: &[u8], public_key: &[u8]) -> Result<bool, EncryptionError> {
+    let public_key: [u8; 32] = public_key.try_into().map_err(|_| {
+        EncryptionError::SignatureError("Invalid public key length".to_string())
+    })?;
+    
+    let verifying_key = VerifyingKey::from_bytes(&public_key).map_err(|_| {
+        EncryptionError::SignatureError("Invalid public key".to_string())
+    })?;
+    
+    let signature = Signature::from_slice(signature).map_err(|_| {
+        EncryptionError::SignatureError("Invalid signature format".to_string())
+    })?;
+    
+    Ok(verifying_key.verify(message, &signature).is_ok())
+}
+
+// HMAC-SHA256 generation
+#[allow(dead_code)]
+pub fn generate_hmac(data: &[u8], key: &[u8]) -> Result<Vec<u8>, EncryptionError> {
+    let mut mac = <Hmac<Sha256> as HmacKeyInit>::new_from_slice(key)
+        .map_err(|e| EncryptionError::HmacError(e.to_string()))?;
+    mac.update(data);
+    Ok(mac.finalize().into_bytes().to_vec())
+}
+
+// HMAC-SHA256 verification
+#[allow(dead_code)]
+pub fn verify_hmac(data: &[u8], key: &[u8], hmac: &[u8]) -> Result<bool, EncryptionError> {
+    let mut mac = <Hmac<Sha256> as HmacKeyInit>::new_from_slice(key)
+        .map_err(|e| EncryptionError::HmacError(e.to_string()))?;
+    mac.update(data);
+    Ok(mac.verify_slice(hmac).is_ok())
+}
+
+// Scrypt key derivation
+#[allow(dead_code)]
+pub fn derive_key_scrypt(password: &str, salt: Option<&[u8]>) -> Result<Vec<u8>, EncryptionError> {
+    let salt = match salt {
+        Some(s) => s.to_vec(),
+        None => {
+            let mut salt = vec![0u8; 32];
+            OsRng.fill_bytes(&mut salt);
+            salt
+        }
+    };
+    
+    let params = ScryptParams::new(15, 8, 1, 32)
+        .map_err(|e| EncryptionError::KeyDerivationError(e.to_string()))?;
+    
+    let mut key = vec![0u8; 32];
+    scrypt(password.as_bytes(), &salt, &params, &mut key)
+        .map_err(|e| EncryptionError::KeyDerivationError(e.to_string()))?;
+    
+    Ok(key)
+}
+
+// XChaCha20-Poly1305 encryption (extended nonce version)
+#[allow(dead_code)]
+pub fn encrypt_xchacha20(data: &[u8], key: &[u8]) -> Result<Vec<u8>, EncryptionError> {
+    let key = Key::from_slice(key);
+    let cipher = XChaCha20Poly1305::new(key);
+    let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
+    
+    let encrypted = cipher.encrypt(&nonce, data)
+        .map_err(|e| EncryptionError::EncryptionFailed(e.to_string()))?;
+    
+    let mut result = nonce.to_vec();
+    result.extend_from_slice(&encrypted);
+    Ok(result)
+}
+
+// XChaCha20-Poly1305 decryption
+#[allow(dead_code)]
+pub fn decrypt_xchacha20(data: &[u8], key: &[u8]) -> Result<Vec<u8>, EncryptionError> {
+    if data.len() < 24 { // XChaCha20 uses 24-byte nonce
+        return Err(EncryptionError::InvalidDataLength);
+    }
+
+    let key = Key::from_slice(key);
+    let cipher = XChaCha20Poly1305::new(key);
+    
+    let nonce = XNonce::from_slice(&data[..24]);
+    let ciphertext = &data[24..];
+    
+    cipher.decrypt(nonce, ciphertext)
+        .map_err(|e| EncryptionError::DecryptionFailed(e.to_string()))
+}
+
+// Secure key derivation using Argon2 with improved parameters
 #[allow(dead_code)]
 pub fn derive_key(password: &str, salt: Option<&[u8]>) -> Result<Vec<u8>, EncryptionError> {
     let salt = match salt {
@@ -29,7 +154,12 @@ pub fn derive_key(password: &str, salt: Option<&[u8]>) -> Result<Vec<u8>, Encryp
         None => SaltString::generate(&mut OsRng),
     };
 
-    let argon2 = argon2::Argon2::default();
+    let argon2 = argon2::Argon2::new(
+        argon2::Algorithm::Argon2id,
+        argon2::Version::V0x13,
+        argon2::Params::new(32768, 4, 4, None).unwrap()
+    );
+    
     let password_hash = argon2::PasswordHash::generate(
         argon2,
         password.as_bytes(),
@@ -37,6 +167,47 @@ pub fn derive_key(password: &str, salt: Option<&[u8]>) -> Result<Vec<u8>, Encryp
     ).map_err(|e| EncryptionError::HashError(e.to_string()))?;
 
     Ok(password_hash.hash.unwrap().as_bytes().to_vec())
+}
+
+// Enhanced encryption for sensitive data with additional authentication
+#[allow(dead_code)]
+pub fn encrypt_sensitive_data(data: &[u8], password: &str) -> Result<Vec<u8>, EncryptionError> {
+    // Derive a strong key using Argon2
+    let key = derive_key(password, None)?;
+    
+    // Encrypt using XChaCha20-Poly1305
+    let encrypted = encrypt_xchacha20(data, &key)?;
+    
+    // Add HMAC for additional authentication
+    let hmac = generate_hmac(&encrypted, &key)?;
+    
+    // Combine HMAC and encrypted data
+    let mut result = hmac;
+    result.extend_from_slice(&encrypted);
+    
+    Ok(result)
+}
+
+// Decrypt sensitive data with authentication verification
+#[allow(dead_code)]
+pub fn decrypt_sensitive_data(data: &[u8], password: &str) -> Result<Vec<u8>, EncryptionError> {
+    if data.len() < 32 + 24 { // HMAC(32) + XChaCha20Poly1305 minimum size
+        return Err(EncryptionError::InvalidDataLength);
+    }
+
+    // Split HMAC and encrypted data
+    let (hmac, encrypted) = data.split_at(32);
+    
+    // Derive key
+    let key = derive_key(password, None)?;
+    
+    // Verify HMAC
+    if !verify_hmac(encrypted, &key, hmac)? {
+        return Err(EncryptionError::HmacError("HMAC verification failed".to_string()));
+    }
+    
+    // Decrypt data
+    decrypt_xchacha20(encrypted, &key)
 }
 
 // ChaCha20-Poly1305 encryption (considered more secure than AES-GCM in some contexts)
@@ -110,7 +281,7 @@ pub fn decrypt_aes_gcm(data: &[u8], key: &[u8]) -> Result<Vec<u8>, EncryptionErr
         .map_err(|e| EncryptionError::DecryptionFailed(e.to_string()))
 }
 
-// Secure string encryption with automatic key derivation
+// Secure string encryption
 #[allow(dead_code)]
 pub fn encrypt_string(data: &str, password: &str) -> Result<String, EncryptionError> {
     let key = derive_key(password, None)?;
@@ -118,7 +289,7 @@ pub fn encrypt_string(data: &str, password: &str) -> Result<String, EncryptionEr
     Ok(STANDARD.encode(&encrypted))
 }
 
-// Secure string decryption with automatic key derivation
+// Secure string decryption
 #[allow(dead_code)]
 pub fn decrypt_string(encrypted: &str, password: &str) -> Result<String, EncryptionError> {
     let key = derive_key(password, None)?;
