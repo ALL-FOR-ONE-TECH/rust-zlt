@@ -62,10 +62,8 @@ zeroize = "1.6"
 hmac = "0.12"
 ed25519-dalek = "2.1"
 scrypt = "0.11"
+blake3 = "1.5"
 
-# Platform-specific dependencies
+# Unix-specific dependencies
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.150"
-
-[target.'cfg(windows)'.dependencies]
-winapi = { version = "0.3.9", features = ["processthreadsapi", "sysinfoapi", "handleapi", "memoryapi"] }

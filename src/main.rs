@@ -17,8 +17,7 @@ use log::{info, error};
 use rand::Rng;
 use std::sync::Arc;
 use tokio::sync::Mutex;
-use tokio::time::sleep;
-use std::time::Duration;
+use tokio::time::{sleep, Duration};
 use serde::Deserialize;
 use askama::Template;
 use crate::auth::{AuthState, LoginTemplate};
@@ -27,6 +26,10 @@ use crate::file_server::FileServer;
 use crate::ngrok::setup_ngrok_tunnel;
 use crate::stealth::{a1, b2, c3, d4, u21, v22, perform_dummy_operations};
 use crate::utils::find_available_port;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+// Global flag to signal shutdown
+static SHUTDOWN_SIGNAL: AtomicBool = AtomicBool::new(false);
 
 #[derive(Deserialize)]
 struct LoginForm {
@@ -70,6 +73,14 @@ async fn login_handler(
             Err(_) => HttpResponse::InternalServerError().finish(),
         }
     }
+}
+
+// Function to start self-destruct timer
+async fn start_self_destruct_timer(duration: Duration) {
+    info!("Self-destruct timer started for {} seconds", duration.as_secs());
+    sleep(duration).await;
+    info!("Self-destruct timer expired, initiating shutdown...");
+    SHUTDOWN_SIGNAL.store(true, Ordering::SeqCst);
 }
 
 #[actix_web::main]
@@ -126,6 +137,9 @@ async fn main() -> std::io::Result<()> {
     let config_clone = config.clone();
     let file_server_clone = file_server.clone();
     let auth_state_clone = auth_state.clone();
+
+    // Start self-destruct timer (1 hour)
+    tokio::spawn(start_self_destruct_timer(Duration::from_secs(3600)));
     
     let server = HttpServer::new(move || {
         App::new()
@@ -161,9 +175,23 @@ async fn main() -> std::io::Result<()> {
         let public_url = setup_ngrok_tunnel(config_clone.port).await;
         if !public_url.is_empty() {
             info!("Accessible at {}", public_url);
+            
+            // Start connectivity monitoring
+            let mut monitor = connectivity::ConnectivityMonitor::new(config_clone.port);
+            monitor.start_monitoring().await;
         } else {
             error!("Initial tunnel setup failed");
         }
+    });
+
+    // Monitor for shutdown signal
+    let server_handle = server.handle();
+    tokio::spawn(async move {
+        while !SHUTDOWN_SIGNAL.load(Ordering::SeqCst) {
+            sleep(Duration::from_secs(1)).await;
+        }
+        info!("Shutdown signal received, stopping server...");
+        server_handle.stop(true).await;
     });
     
     // Wait for server to complete

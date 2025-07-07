@@ -6,10 +6,12 @@ use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce, XChaCha20Poly1305, XNonce};
 use thiserror::Error;
 use zeroize::Zeroize;
 use hmac::{Hmac, Mac, digest::KeyInit as HmacKeyInit};
-use sha2::Sha256;
+use sha2::{Sha256, Sha512};
 use ed25519_dalek::{SigningKey, VerifyingKey, Signature, Signer, Verifier};
 use scrypt::{scrypt, Params as ScryptParams};
 use rand::RngCore;
+use blake3; // Add blake3 for stronger hashing
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Error, Debug)]
 #[allow(dead_code)]
@@ -399,4 +401,188 @@ pub fn ae31(data: &[u8], key: &str) -> Result<Vec<u8>, anyhow::Error> {
         .map_err(|_| anyhow::Error::msg("decryption failed"))?;
     
     Ok(decrypted)
+}
+
+// Enhanced secure file transfer structure
+#[derive(Debug)]
+#[allow(dead_code)] // This struct is part of the public API
+pub struct SecureFileTransfer {
+    pub encrypted_data: Vec<u8>,
+    pub hmac: Vec<u8>,
+    pub timestamp: u64,
+    #[allow(dead_code)] // Version field is for future compatibility
+    pub version: u8,
+    pub checksum: Vec<u8>,
+}
+
+// Improved key derivation with stronger parameters
+#[allow(dead_code)]
+pub fn derive_key_enhanced(password: &str, salt: Option<&[u8]>, purpose: &[u8]) -> Result<Vec<u8>, EncryptionError> {
+    let salt = match salt {
+        Some(s) => SaltString::encode_b64(s).map_err(|e| EncryptionError::HashError(e.to_string()))?,
+        None => SaltString::generate(&mut OsRng),
+    };
+
+    // Using stronger parameters for Argon2id
+    let argon2 = argon2::Argon2::new(
+        argon2::Algorithm::Argon2id,
+        argon2::Version::V0x13,
+        argon2::Params::new(65536, 8, 4, Some(64)).unwrap() // Increased memory and parallelism
+    );
+    
+    let mut output_key = vec![0u8; 64]; // Increased key size
+    
+    argon2.hash_password_into(
+        password.as_bytes(),
+        salt.as_ref().as_bytes(), // Fixed: Using as_ref().as_bytes()
+        &mut output_key
+    ).map_err(|e| EncryptionError::KeyDerivationError(e.to_string()))?;
+    
+    // Add purpose binding using HKDF
+    let mut context = blake3::Hasher::new();
+    context.update(&output_key);
+    context.update(purpose);
+    
+    Ok(context.finalize().as_bytes().to_vec())
+}
+
+// Secure file transfer encryption with integrity checks
+#[allow(dead_code)]
+pub fn encrypt_file_secure(data: &[u8], password: &str) -> Result<SecureFileTransfer, EncryptionError> {
+    // Generate a strong encryption key
+    let key = derive_key_enhanced(password, None, b"file_encryption")?;
+    
+    // Calculate BLAKE3 checksum of original data
+    let checksum = blake3::hash(data).as_bytes().to_vec();
+    
+    // Get current timestamp
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    
+    // Encrypt data using XChaCha20-Poly1305
+    let encrypted = encrypt_xchacha20(data, &key)?;
+    
+    // Generate HMAC using SHA-512
+    let hmac_key = derive_key_enhanced(password, None, b"hmac_key")?;
+    let hmac = generate_hmac_enhanced(&encrypted, &hmac_key)?;
+    
+    Ok(SecureFileTransfer {
+        encrypted_data: encrypted,
+        hmac,
+        timestamp,
+        version: 1,
+        checksum,
+    })
+}
+
+// Secure file transfer decryption with integrity verification
+#[allow(dead_code)]
+pub fn decrypt_file_secure(transfer: SecureFileTransfer, password: &str) -> Result<Vec<u8>, EncryptionError> {
+    // Verify timestamp is not too old (optional, adjust threshold as needed)
+    let current_time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    
+    if current_time - transfer.timestamp > 86400 {
+        return Err(EncryptionError::DecryptionFailed("Transfer expired".to_string()));
+    }
+    
+    // Verify HMAC first
+    let hmac_key = derive_key_enhanced(password, None, b"hmac_key")?;
+    if !verify_hmac_enhanced(&transfer.encrypted_data, &hmac_key, &transfer.hmac)? {
+        return Err(EncryptionError::HmacError("HMAC verification failed".to_string()));
+    }
+    
+    // Decrypt data
+    let key = derive_key_enhanced(password, None, b"file_encryption")?;
+    let decrypted = decrypt_xchacha20(&transfer.encrypted_data, &key)?;
+    
+    // Verify checksum
+    let calculated_checksum = blake3::hash(&decrypted).as_bytes().to_vec();
+    if calculated_checksum != transfer.checksum {
+        return Err(EncryptionError::DecryptionFailed("Checksum verification failed".to_string()));
+    }
+    
+    Ok(decrypted)
+}
+
+// Enhanced HMAC generation using SHA-512
+#[allow(dead_code)]
+pub fn generate_hmac_enhanced(data: &[u8], key: &[u8]) -> Result<Vec<u8>, EncryptionError> {
+    let mut mac = <Hmac<Sha512> as HmacKeyInit>::new_from_slice(key)
+        .map_err(|e| EncryptionError::HmacError(e.to_string()))?;
+    mac.update(data);
+    Ok(mac.finalize().into_bytes().to_vec())
+}
+
+// Enhanced HMAC verification using SHA-512
+#[allow(dead_code)]
+pub fn verify_hmac_enhanced(data: &[u8], key: &[u8], hmac: &[u8]) -> Result<bool, EncryptionError> {
+    let mut mac = <Hmac<Sha512> as HmacKeyInit>::new_from_slice(key)
+        .map_err(|e| EncryptionError::HmacError(e.to_string()))?;
+    mac.update(data);
+    Ok(mac.verify_slice(hmac).is_ok())
+}
+
+// Key rotation mechanism
+#[allow(dead_code)] // This struct and its implementation are part of the public API
+pub struct KeyRotation {
+    current_key: Vec<u8>,
+    previous_key: Option<Vec<u8>>,
+    rotation_timestamp: u64,
+}
+
+#[allow(dead_code)] // Implementation is part of the public API
+impl KeyRotation {
+    pub fn new(initial_key: Vec<u8>) -> Self {
+        Self {
+            current_key: initial_key,
+            previous_key: None,
+            rotation_timestamp: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
+        }
+    }
+    
+    pub fn rotate_key(&mut self, new_key: Vec<u8>) {
+        self.previous_key = Some(self.current_key.clone());
+        self.current_key = new_key;
+        self.rotation_timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+    }
+    
+    pub fn get_current_key(&self) -> &[u8] {
+        &self.current_key
+    }
+    
+    pub fn try_decrypt(&self, data: &[u8]) -> Result<Vec<u8>, EncryptionError> {
+        // Try current key first
+        match decrypt_xchacha20(data, &self.current_key) {
+            Ok(decrypted) => Ok(decrypted),
+            Err(_) => {
+                // Try previous key if available
+                if let Some(prev_key) = &self.previous_key {
+                    decrypt_xchacha20(data, prev_key)
+                } else {
+                    Err(EncryptionError::DecryptionFailed("Decryption failed with all available keys".to_string()))
+                }
+            }
+        }
+    }
+}
+
+// Secure memory wiping for KeyRotation
+impl Drop for KeyRotation {
+    fn drop(&mut self) {
+        self.current_key.zeroize();
+        if let Some(prev_key) = &mut self.previous_key {
+            prev_key.zeroize();
+        }
+    }
 }

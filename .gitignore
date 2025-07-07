@@ -7,10 +7,6 @@
 *.pdb
 Cargo.lock
 
-# WiX build artifacts
-/installer/
-/target/wix/
-
 # IDE files
 /.idea/
 /.vscode/
@@ -27,8 +23,6 @@ Thumbs.db
 # Rust binary files
 /target/
 /test-other-system/zlt
-*.exe
-*.dll
 *.so
 *.dylib
 
