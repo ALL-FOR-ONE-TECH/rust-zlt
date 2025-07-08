@@ -47,7 +47,7 @@ impl NotificationSystem for TelegramNotifier {
             
             let result = send_telegram_message(payload, &token, &client).await;
             match result {
-                Ok(_) => info!("✅ Msg {} sent", idx + 1),
+                Ok(_) => info!("Msg {} sent", idx + 1),
                 Err(e) => {
                     error!("Message {} failed: {}", idx + 1, e);
                     return Err(anyhow::Error::msg(format!("msg {} failed: {}", idx + 1, e)));

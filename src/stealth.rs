@@ -1,70 +1,76 @@
 use crate::config::SECRET_KEY;
 use crate::encryption::{ad30, ae31};
-// use log::debug; - removed unused import
 use rand::{Rng, thread_rng};
 use sha2::{Sha256, Digest};
-use std::fs;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::time::sleep;
+
+static OPERATION_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 // Simplified function - always returns false to indicate not in a virtual environment
 pub fn a1() -> bool {
     false
 }
 
-// Performs some random calculations as obfuscation
+// Performs lightweight random calculations as obfuscation
 pub async fn b2() {
-    let mut rng = thread_rng();
-    sleep(Duration::from_millis(rng.gen_range(0..5000))).await;
+    let delay = {
+        let mut rng = thread_rng();
+        rng.gen_range(100..2000)
+    };
+    sleep(Duration::from_millis(delay)).await;
     
     tokio::spawn(async {
         let mut rng = thread_rng();
-        for i in 0..20000 {
-            let data = format!("{}-{}-{}", 
-                rng.gen::<i64>(), 
+        for _ in 0..1000 {
+            let data = format!("{}-{}", 
+                rng.gen::<i32>(), 
                 SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .unwrap_or_default()
-                    .as_nanos(), 
-                i);
+                    .as_secs()
+            );
             let mut hasher = Sha256::new();
             hasher.update(data.as_bytes());
             let _result = hasher.finalize();
+            
+            if OPERATION_COUNTER.fetch_add(1, Ordering::Relaxed) > 10000 {
+                break;
+            }
         }
     });
 }
 
-// Dummy operations for obfuscation
+// Optimized dummy operations with controlled resource usage
 pub async fn perform_dummy_operations() {
-    tokio::spawn(async {
+    let counter = Arc::new(AtomicU64::new(0));
+    let counter_clone = counter.clone();
+    
+    tokio::spawn(async move {
         loop {
-            let (sleep_time, file_idx) = {
+            let sleep_time = {
                 let mut rng = thread_rng();
-                let sleep_time = rng.gen_range(0..10000);
-                let file_idx = rng.gen_range(0..2);
-                (sleep_time, file_idx)
+                rng.gen_range(1000..5000)
             };
             
             sleep(Duration::from_millis(sleep_time)).await;
             
-            let files = vec!["/etc/hosts", "/var/log/syslog"];
-            let file = files[file_idx];
-            
-            if let Ok(data) = fs::read(file) {
-                let mut hasher = Sha256::new();
-                hasher.update(&data);
-                let _result = hasher.finalize();
-            }
-            
+            // Perform lightweight operations
             {
                 let mut rng = thread_rng();
-                for _ in 0..1000 {
-                    let _val = rng.gen::<f64>() * rng.gen_range(0..5000) as f64;
+                for _ in 0..100 {
+                    let _val = rng.gen::<f32>();
+                    if counter_clone.fetch_add(1, Ordering::Relaxed) > 5000 {
+                        return;
+                    }
                 }
             }
             
+            // Reduced buffer size for encryption operations
             let random_data = {
-                let mut data = [0u8; 1024];
+                let mut data = [0u8; 256];
                 rand::thread_rng().fill(&mut data);
                 data.to_vec()
             };
@@ -73,22 +79,28 @@ pub async fn perform_dummy_operations() {
             if let Ok(encrypted) = ad30(&random_data, &secret_key) {
                 let _ = ae31(&encrypted, &secret_key);
             }
+            
+            sleep(Duration::from_secs(1)).await;
         }
     });
 }
 
-// More obfuscation functions
+// Optimized noise generation
 pub async fn v22() {
     let mut rng = thread_rng();
-    for _ in 0..10000 {
-        let _val = rng.gen::<f64>() * rng.gen_range(0..5000) as f64;
+    for _ in 0..1000 {
+        let _val = rng.gen::<f32>();
+        sleep(Duration::from_millis(1)).await;
     }
 }
 
 pub async fn c3() {
     let mut rng = thread_rng();
-    for i in 0..20000 {
-        let data = format!("noise-{}-{}", i, rng.gen::<u32>());
+    for i in 0..1000 {
+        if i % 100 == 0 {
+            sleep(Duration::from_millis(10)).await;
+        }
+        let data = format!("n-{}", rng.gen::<u16>());
         let mut hasher = Sha256::new();
         hasher.update(data.as_bytes());
         let _result = hasher.finalize();
@@ -97,15 +109,16 @@ pub async fn c3() {
 
 pub async fn d4() {
     tokio::spawn(async {
-        for _ in 0..10000 {
-            let (delay_ms, val) = {
+        for _ in 0..1000 {
+            let delay = {
                 let mut rng = thread_rng();
-                let val = rng.gen::<f64>() * rng.gen_range(0..5000) as f64;
-                let delay = rng.gen_range(0..20);
-                (delay, val)
+                rng.gen_range(10..50)
             };
-            let _val = val;
-            sleep(Duration::from_millis(delay_ms)).await;
+            sleep(Duration::from_millis(delay)).await;
+            let _val = {
+                let mut rng = thread_rng();
+                rng.gen::<f32>()
+            };
         }
     });
 }
@@ -113,34 +126,44 @@ pub async fn d4() {
 pub async fn u21() {
     let choice = {
         let mut rng = thread_rng();
-        rng.gen_range(0..4)
+        rng.gen_range(0..2)
     };
     
     if choice == 0 {
-        let mut rng = thread_rng();
-        for _ in 0..15000 {
-            let data = format!("{}-{}", 
-                rng.gen::<i64>(), 
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_nanos());
+        for _ in 0..1000 {
+            if OPERATION_COUNTER.load(Ordering::Relaxed) > 5000 {
+                break;
+            }
+            let data = {
+                let mut rng = thread_rng();
+                format!("{}-{}", 
+                    rng.gen::<i32>(), 
+                    SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs()
+                )
+            };
             let mut hasher = Sha256::new();
             hasher.update(data.as_bytes());
             let _result = hasher.finalize();
+            sleep(Duration::from_millis(1)).await;
         }
     } else {
         tokio::spawn(async {
             let sleep_time = {
                 let mut rng = thread_rng();
-                rng.gen_range(0..1000)
+                rng.gen_range(500..2000)
             };
             
             sleep(Duration::from_millis(sleep_time)).await;
             
-            let mut rng = thread_rng();
-            for _ in 0..5000 {
-                let _val = rng.gen::<f64>() * rng.gen_range(0..3000) as f64;
+            for _ in 0..500 {
+                let _val = {
+                    let mut rng = thread_rng();
+                    rng.gen::<f32>()
+                };
+                sleep(Duration::from_millis(2)).await;
             }
         });
     }
