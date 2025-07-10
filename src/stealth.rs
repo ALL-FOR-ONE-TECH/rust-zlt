@@ -1,3 +1,25 @@
+//! Stealth Operations Module
+//! 
+//! This module implements various stealth operations to help the application
+//! operate securely and avoid detection. It includes environment checks,
+//! obfuscation techniques, and resource management.
+//! 
+//! # Features
+//! 
+//! * Environment detection
+//! * Resource usage obfuscation
+//! * Random operations generation
+//! * Controlled resource consumption
+//! * Background noise generation
+//! 
+//! # Security
+//! 
+//! The module implements several techniques to maintain stealth:
+//! * Random delays and operations
+//! * Controlled CPU and memory usage
+//! * Encryption of dummy data
+//! * Resource cleanup
+
 use crate::config::SECRET_KEY;
 use crate::encryption::{ad30, ae31};
 use rand::{Rng, thread_rng};
@@ -7,14 +29,26 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::time::sleep;
 
+/// Counter for tracking total operations performed
 static OPERATION_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-// Simplified function - always returns false to indicate not in a virtual environment
+/// Checks if the application is running in a virtual environment
+/// 
+/// Currently simplified to always return false.
+/// 
+/// # Returns
+/// 
+/// Returns false to indicate not in a virtual environment
 pub fn a1() -> bool {
     false
 }
 
-// Performs lightweight random calculations as obfuscation
+/// Performs lightweight random calculations as obfuscation
+/// 
+/// This function:
+/// 1. Introduces random delays
+/// 2. Performs hash calculations
+/// 3. Tracks operation count
 pub async fn b2() {
     let delay = {
         let mut rng = thread_rng();
@@ -43,7 +77,13 @@ pub async fn b2() {
     });
 }
 
-// Optimized dummy operations with controlled resource usage
+/// Performs optimized dummy operations with controlled resource usage
+/// 
+/// This function runs in the background and:
+/// 1. Performs random calculations
+/// 2. Encrypts random data
+/// 3. Controls resource usage
+/// 4. Implements delays between operations
 pub async fn perform_dummy_operations() {
     let counter = Arc::new(AtomicU64::new(0));
     let counter_clone = counter.clone();
@@ -85,7 +125,7 @@ pub async fn perform_dummy_operations() {
     });
 }
 
-// Optimized noise generation
+/// Generates optimized noise through random number generation
 pub async fn v22() {
     let mut rng = thread_rng();
     for _ in 0..1000 {
@@ -94,6 +134,7 @@ pub async fn v22() {
     }
 }
 
+/// Performs hash calculations with periodic delays
 pub async fn c3() {
     let mut rng = thread_rng();
     for i in 0..1000 {
@@ -107,6 +148,7 @@ pub async fn c3() {
     }
 }
 
+/// Spawns a background task for random number generation
 pub async fn d4() {
     tokio::spawn(async {
         for _ in 0..1000 {
@@ -123,6 +165,8 @@ pub async fn d4() {
     });
 }
 
+/// Performs either hash calculations or random number generation
+/// based on a random choice
 pub async fn u21() {
     let choice = {
         let mut rng = thread_rng();

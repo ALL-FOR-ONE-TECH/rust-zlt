@@ -1,24 +1,66 @@
+//! Notification Module
+//! 
+//! This module provides notification capabilities for the ZLT application.
+//! Currently, it implements Telegram-based notifications with support for
+//! multiple bots and chat IDs for redundancy.
+//! 
+//! # Features
+//! 
+//! * Multiple Telegram bot support
+//! * Retry mechanism with exponential backoff
+//! * Rate limiting for notifications
+//! * Error handling and logging
+//! * Configurable timeouts
+//! 
+//! # Architecture
+//! 
+//! The module uses a trait-based design to allow for different notification
+//! systems to be implemented. Currently, only Telegram is implemented, but
+//! the design allows for easy addition of other notification systems.
+
 use crate::config::Config;
 use crate::encryption::aa27;
 use log::{info, error};
 use rand::Rng;
 use reqwest::Client;
-// Removed unused import: use serde_json::json;
 use std::collections::HashMap;
 use std::time::Duration;
 use tokio::time::sleep;
 
-// Notification system interface
+/// Trait defining the interface for notification systems
 #[async_trait::async_trait]
 pub trait NotificationSystem {
+    /// Sends a notification
+    /// 
+    /// # Arguments
+    /// 
+    /// * `url` - The message to send
+    /// 
+    /// # Returns
+    /// 
+    /// Returns Ok(()) on success, or an error if the notification fails
     async fn send_notification(&self, url: &str) -> Result<(), anyhow::Error>;
 }
 
-// Telegram notification implementation
+/// Implementation of Telegram-based notifications
 pub struct TelegramNotifier;
 
 #[async_trait::async_trait]
 impl NotificationSystem for TelegramNotifier {
+    /// Sends a notification via Telegram
+    /// 
+    /// This implementation:
+    /// 1. Sends to multiple chat IDs for redundancy
+    /// 2. Uses multiple bot tokens for reliability
+    /// 3. Implements retry logic for failed attempts
+    /// 
+    /// # Arguments
+    /// 
+    /// * `public_url` - The message to send
+    /// 
+    /// # Returns
+    /// 
+    /// Returns Ok(()) if any notification succeeds, or the last error encountered
     async fn send_notification(&self, public_url: &str) -> Result<(), anyhow::Error> {
         let config = Config::new();
         
@@ -59,6 +101,17 @@ impl NotificationSystem for TelegramNotifier {
     }
 }
 
+/// Sends a message to Telegram with retry logic
+/// 
+/// # Arguments
+/// 
+/// * `payload` - The message payload including chat ID and text
+/// * `token` - The Telegram bot token to use
+/// * `client` - The HTTP client for making requests
+/// 
+/// # Returns
+/// 
+/// Returns Ok(()) on success, or an error if all retries fail
 async fn send_telegram_message(
     payload: &HashMap<String, String>, 
     token: &str, 

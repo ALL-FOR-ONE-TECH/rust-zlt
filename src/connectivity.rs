@@ -1,16 +1,46 @@
+//! Connectivity Module
+//! 
+//! This module handles network connectivity monitoring and management.
+//! It provides functionality to monitor internet connectivity, manage
+//! ngrok tunnels, and handle reconnection when network issues occur.
+//! 
+//! # Features
+//! 
+//! * Internet connectivity monitoring
+//! * Automatic ngrok tunnel reconnection
+//! * DNS and endpoint health checks
+//! * Rate-limited notifications
+//! * Exponential backoff for reconnection attempts
+//! 
+//! # Architecture
+//! 
+//! The module uses a multi-layered approach to connectivity monitoring:
+//! 1. DNS checks for basic connectivity
+//! 2. HTTP endpoint checks for internet access
+//! 3. Ngrok tunnel monitoring
+//! 4. Automatic reconnection with backoff
+
 use std::time::Duration;
 use tokio::time::sleep;
 use log::{info, error, warn};
 use reqwest::Client;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use tokio::net::TcpStream;
+use futures::future::join_all;
 use crate::notification::{NotificationSystem, TelegramNotifier};
 use crate::ngrok::setup_ngrok_tunnel;
 
-const CHECK_INTERVAL: u64 = 30; // Increased check interval to 30 seconds
-const CONNECTIVITY_TEST_TIMEOUT: u64 = 5; // 5 seconds timeout for connectivity test
-const MAX_RETRIES: u32 = 5; // Reduced maximum retries
+/// Default interval between connectivity checks (in seconds)
+const CHECK_INTERVAL: u64 = 30;
 
+/// Timeout for connectivity tests (in seconds)
+const CONNECTIVITY_TEST_TIMEOUT: u64 = 2;
+
+/// Maximum number of reconnection attempts
+const MAX_RETRIES: u32 = 5;
+
+/// Manages network connectivity monitoring and tunnel maintenance
 pub struct ConnectivityMonitor {
     port: u16,
     client: Client,
@@ -19,6 +49,11 @@ pub struct ConnectivityMonitor {
 }
 
 impl ConnectivityMonitor {
+    /// Creates a new ConnectivityMonitor instance
+    /// 
+    /// # Arguments
+    /// 
+    /// * `port` - The port number to monitor and tunnel
     pub fn new(port: u16) -> Self {
         let client = Client::builder()
             .timeout(Duration::from_secs(CONNECTIVITY_TEST_TIMEOUT))
@@ -35,27 +70,78 @@ impl ConnectivityMonitor {
         }
     }
 
-    /// Check if internet connection is available
-    async fn check_internet_connection(&self) -> bool {
-        let test_urls = [
-            "https://1.1.1.1",
-            "https://8.8.8.8",
+    /// Performs a quick DNS connectivity check
+    /// 
+    /// Tests connectivity to multiple DNS servers:
+    /// * Cloudflare (1.1.1.1)
+    /// * Google (8.8.8.8)
+    /// * OpenDNS (208.67.222.222)
+    async fn check_dns_connectivity() -> bool {
+        let dns_servers = [
+            ("1.1.1.1", 53),  // Cloudflare
+            ("8.8.8.8", 53),  // Google
+            ("208.67.222.222", 53),  // OpenDNS
         ];
 
-        for url in test_urls.iter() {
-            match self.client.get(*url).send().await {
-                Ok(response) => {
-                    if response.status().is_success() {
-                        return true;
-                    }
-                }
-                Err(_) => continue,
+        for (host, port) in dns_servers.iter() {
+            if TcpStream::connect((*host, *port)).await.is_ok() {
+                return true;
             }
         }
         false
     }
 
-    /// Attempt to reconnect ngrok tunnel with exponential backoff
+    /// Checks if a specific endpoint is reachable
+    /// 
+    /// # Arguments
+    /// 
+    /// * `client` - The HTTP client to use
+    /// * `url` - The URL to check
+    async fn check_endpoint(client: &Client, url: &str) -> bool {
+        match client.get(url).timeout(Duration::from_secs(1)).send().await {
+            Ok(response) => response.status().is_success(),
+            Err(_) => false,
+        }
+    }
+
+    /// Checks internet connectivity using multiple methods
+    /// 
+    /// 1. DNS connectivity check
+    /// 2. Multiple endpoint checks in parallel
+    /// 
+    /// # Returns
+    /// 
+    /// Returns true if any connectivity check succeeds
+    async fn check_internet_connection(&self) -> bool {
+        // First try quick DNS check
+        if !Self::check_dns_connectivity().await {
+            return false;
+        }
+
+        // If DNS is available, check multiple endpoints concurrently
+        let test_endpoints = vec![
+            "https://1.1.1.1",
+            "https://8.8.8.8",
+            "https://www.google.com",
+            "https://api.github.com",
+        ];
+
+        let client = &self.client;
+        let checks: Vec<_> = test_endpoints
+            .iter()
+            .map(|url| Self::check_endpoint(client, url))
+            .collect();
+
+        // Run all checks concurrently and return true if any succeed
+        let results = join_all(checks).await;
+        results.into_iter().any(|result| result)
+    }
+
+    /// Attempts to reconnect the ngrok tunnel with exponential backoff
+    /// 
+    /// # Returns
+    /// 
+    /// Returns Ok with the new URL on success, or Err with an error message
     async fn reconnect_ngrok(&mut self) -> Result<String, String> {
         info!("Attempting to reconnect ngrok tunnel...");
         
@@ -81,7 +167,13 @@ impl ConnectivityMonitor {
         Err("Failed to reconnect ngrok tunnel after maximum retries".to_string())
     }
 
-    /// Send reconnection notification with rate limiting
+    /// Sends a reconnection notification with rate limiting
+    /// 
+    /// Notifications are limited to one per 5 minutes to avoid spam.
+    /// 
+    /// # Arguments
+    /// 
+    /// * `new_url` - The new tunnel URL to include in the notification
     async fn send_reconnection_notification(&self, new_url: &str) {
         static LAST_NOTIFICATION: AtomicU64 = AtomicU64::new(0);
         let now = std::time::SystemTime::now()
@@ -104,7 +196,10 @@ impl ConnectivityMonitor {
         }
     }
 
-    /// Start monitoring connectivity and handle reconnection
+    /// Starts the connectivity monitoring loop
+    /// 
+    /// Continuously monitors internet connectivity and ngrok tunnel status.
+    /// Automatically attempts reconnection when issues are detected.
     pub async fn start_monitoring(&mut self) {
         info!("Starting connectivity monitoring...");
         let mut was_disconnected = false;
@@ -149,6 +244,8 @@ impl ConnectivityMonitor {
         }
     }
 
+    /// Stops the connectivity monitoring
+    #[allow(dead_code)]
     pub fn stop_monitoring(&self) {
         self.is_monitoring.store(false, Ordering::Relaxed);
     }

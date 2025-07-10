@@ -1,3 +1,25 @@
+//! Ngrok Integration Module
+//! 
+//! This module handles the integration with ngrok for creating public tunnels
+//! to the local file server. It manages tunnel creation, monitoring, and
+//! notification of tunnel status changes.
+//! 
+//! # Features
+//! 
+//! * Automatic tunnel creation
+//! * Error handling and retry logic
+//! * Telegram notifications for tunnel status
+//! * Background tunnel maintenance
+//! * Custom header configuration
+//! 
+//! # Security
+//! 
+//! The module implements several security measures:
+//! * Authentication using ngrok tokens
+//! * Secure tunnel configuration
+//! * Error notifications for monitoring
+//! * Automatic tunnel recovery
+
 use crate::config::Config;
 use crate::encryption::aa27;
 use crate::notification::{TelegramNotifier, NotificationSystem};
@@ -7,7 +29,22 @@ use url::Url;
 use ngrok::config::ForwarderBuilder;
 use ngrok::tunnel::{EndpointInfo, TunnelInfo};
 
-/// Main function to set up ngrok tunnel using the official SDK
+/// Sets up an ngrok tunnel for the specified port
+/// 
+/// This function:
+/// 1. Retrieves the ngrok auth token from config
+/// 2. Establishes a connection to ngrok
+/// 3. Creates an HTTP tunnel to the local port
+/// 4. Sets up forwarding with custom headers
+/// 5. Sends notifications about tunnel status
+/// 
+/// # Arguments
+/// 
+/// * `port` - The local port to tunnel
+/// 
+/// # Returns
+/// 
+/// Returns the public URL of the tunnel, or an empty string on failure
 pub async fn setup_ngrok_tunnel(port: u16) -> String {
     // Get auth token from config
     let config = Config::new();
@@ -82,7 +119,11 @@ pub async fn setup_ngrok_tunnel(port: u16) -> String {
     url
 }
 
-/// Helper function to send error notifications
+/// Helper function to send error notifications via Telegram
+/// 
+/// # Arguments
+/// 
+/// * `message` - The error message to send
 async fn send_error_notification(message: &str) {
     let notifier = TelegramNotifier;
     if let Err(e) = notifier.send_notification(message).await {

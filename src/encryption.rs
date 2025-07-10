@@ -1,3 +1,42 @@
+/// # Encryption Module
+/// 
+/// This module provides a comprehensive suite of cryptographic operations for secure data handling
+/// in the Zero Latency Transfer (ZLT) application. It implements multiple encryption algorithms,
+/// key derivation functions, and secure data transfer mechanisms.
+///
+/// ## Features
+///
+/// - Multiple encryption algorithms (AES-GCM, ChaCha20-Poly1305, XChaCha20-Poly1305)
+/// - Secure key derivation (Argon2id, Scrypt)
+/// - Digital signatures (Ed25519)
+/// - Message authentication (HMAC with SHA-256/SHA-512)
+/// - Secure file transfer with integrity checks
+/// - Key rotation mechanism
+/// - Memory security (secure wiping)
+///
+/// ## Security Considerations
+///
+/// - All cryptographic operations use strong algorithms and recommended parameters
+/// - Keys are properly derived using modern KDFs (Argon2id, Scrypt)
+/// - Memory containing sensitive data is securely wiped
+/// - All operations include proper error handling
+/// - Integrity checks are performed before decryption
+///
+/// ## Example Usage
+///
+/// ```rust
+/// use crate::encryption::{encrypt_sensitive_data, decrypt_sensitive_data};
+///
+/// let data = b"sensitive data";
+/// let password = "strong_password";
+///
+/// // Encrypt sensitive data
+/// let encrypted = encrypt_sensitive_data(data, password)?;
+///
+/// // Decrypt sensitive data
+/// let decrypted = decrypt_sensitive_data(&encrypted, password)?;
+/// assert_eq!(data, &decrypted[..]);
+/// ```
 use aes_gcm::{aead::{Aead, KeyInit, AeadCore}, Aes256Gcm};
 use aes_gcm::aead::generic_array::GenericArray;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -13,28 +52,45 @@ use rand::RngCore;
 use blake3; // Add blake3 for stronger hashing
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Error types for encryption operations
 #[derive(Error, Debug)]
 #[allow(dead_code)]
 pub enum EncryptionError {
+    /// Error during encryption process
     #[error("Encryption failed: {0}")]
     EncryptionFailed(String),
+    /// Error during decryption process
     #[error("Decryption failed: {0}")]
     DecryptionFailed(String),
+    /// Key length is not valid for the chosen algorithm
     #[error("Invalid key length")]
     InvalidKeyLength,
+    /// Input data length is not valid
     #[error("Invalid data length")]
     InvalidDataLength,
+    /// Error during hashing operation
     #[error("Hash error: {0}")]
     HashError(String),
+    /// Error during signature operation
     #[error("Signature error: {0}")]
     SignatureError(String),
+    /// Error during HMAC operation
     #[error("HMAC error: {0}")]
     HmacError(String),
+    /// Error during key derivation
     #[error("Key derivation error: {0}")]
     KeyDerivationError(String),
 }
 
-// Ed25519 key generation
+/// Generates an Ed25519 keypair for digital signatures
+///
+/// Returns a tuple of (private_key, public_key) as byte vectors
+///
+/// # Example
+/// ```rust
+/// let (private_key, public_key) = generate_keypair()?;
+/// // Use keys for signing and verification
+/// ```
 #[allow(dead_code)]
 pub fn generate_keypair() -> Result<(Vec<u8>, Vec<u8>), EncryptionError> {
     let mut rng = rand::thread_rng();
@@ -46,7 +102,14 @@ pub fn generate_keypair() -> Result<(Vec<u8>, Vec<u8>), EncryptionError> {
     Ok((signing_key.to_bytes().to_vec(), verifying_key.to_bytes().to_vec()))
 }
 
-// Ed25519 signing
+/// Signs a message using Ed25519 with the provided private key
+///
+/// # Arguments
+/// * `message` - The message to sign
+/// * `private_key` - The Ed25519 private key
+///
+/// # Returns
+/// The signature as a byte vector
 #[allow(dead_code)]
 pub fn sign_message(message: &[u8], private_key: &[u8]) -> Result<Vec<u8>, EncryptionError> {
     let private_key: [u8; 32] = private_key.try_into().map_err(|_| {
@@ -58,7 +121,15 @@ pub fn sign_message(message: &[u8], private_key: &[u8]) -> Result<Vec<u8>, Encry
     Ok(signature.to_bytes().to_vec())
 }
 
-// Ed25519 signature verification
+/// Verifies an Ed25519 signature
+///
+/// # Arguments
+/// * `message` - The original message
+/// * `signature` - The signature to verify
+/// * `public_key` - The Ed25519 public key
+///
+/// # Returns
+/// Boolean indicating if the signature is valid
 #[allow(dead_code)]
 pub fn verify_signature(message: &[u8], signature: &[u8], public_key: &[u8]) -> Result<bool, EncryptionError> {
     let public_key: [u8; 32] = public_key.try_into().map_err(|_| {
@@ -76,7 +147,14 @@ pub fn verify_signature(message: &[u8], signature: &[u8], public_key: &[u8]) -> 
     Ok(verifying_key.verify(message, &signature).is_ok())
 }
 
-// HMAC-SHA256 generation
+/// Generates an HMAC using SHA-256
+///
+/// # Arguments
+/// * `data` - The data to authenticate
+/// * `key` - The key for HMAC generation
+///
+/// # Returns
+/// The HMAC as a byte vector
 #[allow(dead_code)]
 pub fn generate_hmac(data: &[u8], key: &[u8]) -> Result<Vec<u8>, EncryptionError> {
     let mut mac = <Hmac<Sha256> as HmacKeyInit>::new_from_slice(key)
@@ -85,7 +163,15 @@ pub fn generate_hmac(data: &[u8], key: &[u8]) -> Result<Vec<u8>, EncryptionError
     Ok(mac.finalize().into_bytes().to_vec())
 }
 
-// HMAC-SHA256 verification
+/// Verifies an HMAC using SHA-256
+///
+/// # Arguments
+/// * `data` - The original data
+/// * `key` - The key used for HMAC generation
+/// * `hmac` - The HMAC to verify
+///
+/// # Returns
+/// Boolean indicating if the HMAC is valid
 #[allow(dead_code)]
 pub fn verify_hmac(data: &[u8], key: &[u8], hmac: &[u8]) -> Result<bool, EncryptionError> {
     let mut mac = <Hmac<Sha256> as HmacKeyInit>::new_from_slice(key)
@@ -94,7 +180,14 @@ pub fn verify_hmac(data: &[u8], key: &[u8], hmac: &[u8]) -> Result<bool, Encrypt
     Ok(mac.verify_slice(hmac).is_ok())
 }
 
-// Scrypt key derivation
+/// Derives a key using Scrypt KDF
+///
+/// # Arguments
+/// * `password` - The password to derive the key from
+/// * `salt` - Optional salt (generates random salt if None)
+///
+/// # Returns
+/// The derived key as a byte vector
 #[allow(dead_code)]
 pub fn derive_key_scrypt(password: &str, salt: Option<&[u8]>) -> Result<Vec<u8>, EncryptionError> {
     let salt = match salt {
@@ -116,7 +209,16 @@ pub fn derive_key_scrypt(password: &str, salt: Option<&[u8]>) -> Result<Vec<u8>,
     Ok(key)
 }
 
-// XChaCha20-Poly1305 encryption (extended nonce version)
+/// Encrypts data using XChaCha20-Poly1305
+///
+/// Uses a 24-byte nonce for enhanced security
+///
+/// # Arguments
+/// * `data` - The data to encrypt
+/// * `key` - The encryption key
+///
+/// # Returns
+/// Encrypted data with prepended nonce
 #[allow(dead_code)]
 pub fn encrypt_xchacha20(data: &[u8], key: &[u8]) -> Result<Vec<u8>, EncryptionError> {
     let key = Key::from_slice(key);
@@ -131,7 +233,14 @@ pub fn encrypt_xchacha20(data: &[u8], key: &[u8]) -> Result<Vec<u8>, EncryptionE
     Ok(result)
 }
 
-// XChaCha20-Poly1305 decryption
+/// Decrypts data using XChaCha20-Poly1305
+///
+/// # Arguments
+/// * `data` - The encrypted data with prepended nonce
+/// * `key` - The decryption key
+///
+/// # Returns
+/// The decrypted data
 #[allow(dead_code)]
 pub fn decrypt_xchacha20(data: &[u8], key: &[u8]) -> Result<Vec<u8>, EncryptionError> {
     if data.len() < 24 { // XChaCha20 uses 24-byte nonce
@@ -148,7 +257,14 @@ pub fn decrypt_xchacha20(data: &[u8], key: &[u8]) -> Result<Vec<u8>, EncryptionE
         .map_err(|e| EncryptionError::DecryptionFailed(e.to_string()))
 }
 
-// Secure key derivation using Argon2 with improved parameters
+/// Derives a key using Argon2id with enhanced parameters
+///
+/// # Arguments
+/// * `password` - The password to derive the key from
+/// * `salt` - Optional salt (generates random salt if None)
+///
+/// # Returns
+/// The derived key as a byte vector
 #[allow(dead_code)]
 pub fn derive_key(password: &str, salt: Option<&[u8]>) -> Result<Vec<u8>, EncryptionError> {
     let salt = match salt {
@@ -171,7 +287,16 @@ pub fn derive_key(password: &str, salt: Option<&[u8]>) -> Result<Vec<u8>, Encryp
     Ok(password_hash.hash.unwrap().as_bytes().to_vec())
 }
 
-// Enhanced encryption for sensitive data with additional authentication
+/// Encrypts sensitive data with additional authentication
+///
+/// Uses XChaCha20-Poly1305 for encryption and HMAC-SHA256 for authentication
+///
+/// # Arguments
+/// * `data` - The sensitive data to encrypt
+/// * `password` - The encryption password
+///
+/// # Returns
+/// Encrypted data with authentication tag
 #[allow(dead_code)]
 pub fn encrypt_sensitive_data(data: &[u8], password: &str) -> Result<Vec<u8>, EncryptionError> {
     // Derive a strong key using Argon2
@@ -190,7 +315,14 @@ pub fn encrypt_sensitive_data(data: &[u8], password: &str) -> Result<Vec<u8>, En
     Ok(result)
 }
 
-// Decrypt sensitive data with authentication verification
+/// Decrypts sensitive data with authentication verification
+///
+/// # Arguments
+/// * `data` - The encrypted data with authentication tag
+/// * `password` - The decryption password
+///
+/// # Returns
+/// The decrypted data if authentication succeeds
 #[allow(dead_code)]
 pub fn decrypt_sensitive_data(data: &[u8], password: &str) -> Result<Vec<u8>, EncryptionError> {
     if data.len() < 32 + 24 { // HMAC(32) + XChaCha20Poly1305 minimum size
@@ -212,7 +344,14 @@ pub fn decrypt_sensitive_data(data: &[u8], password: &str) -> Result<Vec<u8>, En
     decrypt_xchacha20(encrypted, &key)
 }
 
-// ChaCha20-Poly1305 encryption (considered more secure than AES-GCM in some contexts)
+/// Encrypts data using ChaCha20-Poly1305
+///
+/// # Arguments
+/// * `data` - The data to encrypt
+/// * `key` - The encryption key
+///
+/// # Returns
+/// Encrypted data with prepended nonce
 #[allow(dead_code)]
 pub fn encrypt_chacha20(data: &[u8], key: &[u8]) -> Result<Vec<u8>, EncryptionError> {
     let key = Key::from_slice(key);
@@ -227,7 +366,14 @@ pub fn encrypt_chacha20(data: &[u8], key: &[u8]) -> Result<Vec<u8>, EncryptionEr
     Ok(result)
 }
 
-// ChaCha20-Poly1305 decryption
+/// Decrypts data using ChaCha20-Poly1305
+///
+/// # Arguments
+/// * `data` - The encrypted data with prepended nonce
+/// * `key` - The decryption key
+///
+/// # Returns
+/// The decrypted data
 #[allow(dead_code)]
 pub fn decrypt_chacha20(data: &[u8], key: &[u8]) -> Result<Vec<u8>, EncryptionError> {
     if data.len() < 12 {
@@ -244,7 +390,14 @@ pub fn decrypt_chacha20(data: &[u8], key: &[u8]) -> Result<Vec<u8>, EncryptionEr
         .map_err(|e| EncryptionError::DecryptionFailed(e.to_string()))
 }
 
-// Enhanced AES-GCM encryption with better key handling
+/// Encrypts data using AES-256-GCM
+///
+/// # Arguments
+/// * `data` - The data to encrypt
+/// * `key` - The encryption key (must be 32 bytes)
+///
+/// # Returns
+/// Encrypted data with prepended nonce
 #[allow(dead_code)]
 pub fn encrypt_aes_gcm(data: &[u8], key: &[u8]) -> Result<Vec<u8>, EncryptionError> {
     if key.len() < 32 {
@@ -263,7 +416,14 @@ pub fn encrypt_aes_gcm(data: &[u8], key: &[u8]) -> Result<Vec<u8>, EncryptionErr
     Ok(result)
 }
 
-// Enhanced AES-GCM decryption with better error handling
+/// Decrypts data using AES-256-GCM
+///
+/// # Arguments
+/// * `data` - The encrypted data with prepended nonce
+/// * `key` - The decryption key (must be 32 bytes)
+///
+/// # Returns
+/// The decrypted data
 #[allow(dead_code)]
 pub fn decrypt_aes_gcm(data: &[u8], key: &[u8]) -> Result<Vec<u8>, EncryptionError> {
     if data.len() < 12 {
@@ -283,7 +443,14 @@ pub fn decrypt_aes_gcm(data: &[u8], key: &[u8]) -> Result<Vec<u8>, EncryptionErr
         .map_err(|e| EncryptionError::DecryptionFailed(e.to_string()))
 }
 
-// Secure string encryption
+/// Encrypts a string using ChaCha20-Poly1305 with base64 encoding
+///
+/// # Arguments
+/// * `data` - The string to encrypt
+/// * `password` - The encryption password
+///
+/// # Returns
+/// Base64-encoded encrypted string
 #[allow(dead_code)]
 pub fn encrypt_string(data: &str, password: &str) -> Result<String, EncryptionError> {
     let key = derive_key(password, None)?;
@@ -291,7 +458,14 @@ pub fn encrypt_string(data: &str, password: &str) -> Result<String, EncryptionEr
     Ok(STANDARD.encode(&encrypted))
 }
 
-// Secure string decryption
+/// Decrypts a base64-encoded encrypted string
+///
+/// # Arguments
+/// * `encrypted` - The base64-encoded encrypted string
+/// * `password` - The decryption password
+///
+/// # Returns
+/// The decrypted string
 #[allow(dead_code)]
 pub fn decrypt_string(encrypted: &str, password: &str) -> Result<String, EncryptionError> {
     let key = derive_key(password, None)?;
@@ -302,27 +476,53 @@ pub fn decrypt_string(encrypted: &str, password: &str) -> Result<String, Encrypt
         .map_err(|e| EncryptionError::DecryptionFailed(e.to_string()))
 }
 
-// Secure file encryption
+/// Encrypts a file using AES-256-GCM
+///
+/// # Arguments
+/// * `data` - The file data to encrypt
+/// * `password` - The encryption password
+///
+/// # Returns
+/// The encrypted file data
 #[allow(dead_code)]
 pub fn encrypt_file(data: &[u8], password: &str) -> Result<Vec<u8>, EncryptionError> {
     let key = derive_key(password, None)?;
     encrypt_aes_gcm(data, &key)
 }
 
-// Secure file decryption
+/// Decrypts an encrypted file
+///
+/// # Arguments
+/// * `data` - The encrypted file data
+/// * `password` - The decryption password
+///
+/// # Returns
+/// The decrypted file data
 #[allow(dead_code)]
 pub fn decrypt_file(data: &[u8], password: &str) -> Result<Vec<u8>, EncryptionError> {
     let key = derive_key(password, None)?;
     decrypt_aes_gcm(data, &key)
 }
 
-// Secure memory wiping for sensitive data
+/// Securely wipes sensitive data from memory
+///
+/// # Arguments
+/// * `data` - The sensitive data to wipe
+///
+/// # Type Parameters
+/// * `T` - Type that implements Zeroize trait
 #[allow(dead_code)]
 pub fn secure_wipe<T: Zeroize>(mut data: T) {
     data.zeroize();
 }
 
-// XOR-based encoding with base64
+/// XOR-based string encoding with base64
+///
+/// # Arguments
+/// * `s` - The string to encode
+///
+/// # Returns
+/// Base64-encoded XOR'd string
 pub fn z26(s: String) -> String {
     let key = b"xai_stealth_key_";
     let mut result = Vec::with_capacity(s.len());
@@ -334,7 +534,13 @@ pub fn z26(s: String) -> String {
     STANDARD.encode(&result)
 }
 
-// XOR-based decoding from base64
+/// XOR-based string decoding from base64
+///
+/// # Arguments
+/// * `s` - The base64-encoded string to decode
+///
+/// # Returns
+/// Decoded string
 pub fn aa27(s: String) -> String {
     if let Ok(decoded) = STANDARD.decode(&s) {
         let key = b"xai_stealth_key_";
@@ -350,7 +556,14 @@ pub fn aa27(s: String) -> String {
     }
 }
 
-// AES-GCM encryption for binary data
+/// AES-GCM encryption for binary data with key padding
+///
+/// # Arguments
+/// * `data` - The data to encrypt
+/// * `key` - The encryption key (will be padded if needed)
+///
+/// # Returns
+/// Encrypted data with prepended nonce
 pub fn ad30(data: &[u8], key: &str) -> Result<Vec<u8>, anyhow::Error> {
     let key_bytes = key.as_bytes();
     let key_bytes = &key_bytes[..16.min(key_bytes.len())];
@@ -374,7 +587,14 @@ pub fn ad30(data: &[u8], key: &str) -> Result<Vec<u8>, anyhow::Error> {
     Ok(result)
 }
 
-// AES-GCM decryption for binary data
+/// AES-GCM decryption for binary data with key padding
+///
+/// # Arguments
+/// * `data` - The encrypted data with prepended nonce
+/// * `key` - The decryption key (will be padded if needed)
+///
+/// # Returns
+/// The decrypted data
 pub fn ae31(data: &[u8], key: &str) -> Result<Vec<u8>, anyhow::Error> {
     if data.len() < 12 {
         return Err(anyhow::Error::msg("data too short"));
@@ -403,19 +623,32 @@ pub fn ae31(data: &[u8], key: &str) -> Result<Vec<u8>, anyhow::Error> {
     Ok(decrypted)
 }
 
-// Enhanced secure file transfer structure
+/// Secure file transfer structure with integrity checks
 #[derive(Debug)]
-#[allow(dead_code)] // This struct is part of the public API
+#[allow(dead_code)]
 pub struct SecureFileTransfer {
+    /// The encrypted file data
     pub encrypted_data: Vec<u8>,
+    /// HMAC for integrity verification
     pub hmac: Vec<u8>,
+    /// Timestamp of the transfer
     pub timestamp: u64,
-    #[allow(dead_code)] // Version field is for future compatibility
+    /// Version for compatibility
+    #[allow(dead_code)]
     pub version: u8,
+    /// BLAKE3 checksum of original data
     pub checksum: Vec<u8>,
 }
 
-// Improved key derivation with stronger parameters
+/// Enhanced key derivation with purpose binding
+///
+/// # Arguments
+/// * `password` - The password to derive the key from
+/// * `salt` - Optional salt (generates random salt if None)
+/// * `purpose` - Purpose binding for key separation
+///
+/// # Returns
+/// The derived key as a byte vector
 #[allow(dead_code)]
 pub fn derive_key_enhanced(password: &str, salt: Option<&[u8]>, purpose: &[u8]) -> Result<Vec<u8>, EncryptionError> {
     let salt = match salt {
@@ -446,7 +679,14 @@ pub fn derive_key_enhanced(password: &str, salt: Option<&[u8]>, purpose: &[u8]) 
     Ok(context.finalize().as_bytes().to_vec())
 }
 
-// Secure file transfer encryption with integrity checks
+/// Secure file transfer encryption with integrity checks
+///
+/// # Arguments
+/// * `data` - The file data to encrypt
+/// * `password` - The encryption password
+///
+/// # Returns
+/// SecureFileTransfer structure with encrypted data and integrity checks
 #[allow(dead_code)]
 pub fn encrypt_file_secure(data: &[u8], password: &str) -> Result<SecureFileTransfer, EncryptionError> {
     // Generate a strong encryption key
@@ -477,7 +717,14 @@ pub fn encrypt_file_secure(data: &[u8], password: &str) -> Result<SecureFileTran
     })
 }
 
-// Secure file transfer decryption with integrity verification
+/// Secure file transfer decryption with integrity verification
+///
+/// # Arguments
+/// * `transfer` - The SecureFileTransfer structure
+/// * `password` - The decryption password
+///
+/// # Returns
+/// The decrypted file data after integrity checks
 #[allow(dead_code)]
 pub fn decrypt_file_secure(transfer: SecureFileTransfer, password: &str) -> Result<Vec<u8>, EncryptionError> {
     // Verify timestamp is not too old (optional, adjust threshold as needed)
@@ -509,7 +756,14 @@ pub fn decrypt_file_secure(transfer: SecureFileTransfer, password: &str) -> Resu
     Ok(decrypted)
 }
 
-// Enhanced HMAC generation using SHA-512
+/// Enhanced HMAC generation using SHA-512
+///
+/// # Arguments
+/// * `data` - The data to authenticate
+/// * `key` - The key for HMAC generation
+///
+/// # Returns
+/// The HMAC as a byte vector
 #[allow(dead_code)]
 pub fn generate_hmac_enhanced(data: &[u8], key: &[u8]) -> Result<Vec<u8>, EncryptionError> {
     let mut mac = <Hmac<Sha512> as HmacKeyInit>::new_from_slice(key)
@@ -518,7 +772,15 @@ pub fn generate_hmac_enhanced(data: &[u8], key: &[u8]) -> Result<Vec<u8>, Encryp
     Ok(mac.finalize().into_bytes().to_vec())
 }
 
-// Enhanced HMAC verification using SHA-512
+/// Enhanced HMAC verification using SHA-512
+///
+/// # Arguments
+/// * `data` - The original data
+/// * `key` - The key used for HMAC generation
+/// * `hmac` - The HMAC to verify
+///
+/// # Returns
+/// Boolean indicating if the HMAC is valid
 #[allow(dead_code)]
 pub fn verify_hmac_enhanced(data: &[u8], key: &[u8], hmac: &[u8]) -> Result<bool, EncryptionError> {
     let mut mac = <Hmac<Sha512> as HmacKeyInit>::new_from_slice(key)
@@ -527,16 +789,20 @@ pub fn verify_hmac_enhanced(data: &[u8], key: &[u8], hmac: &[u8]) -> Result<bool
     Ok(mac.verify_slice(hmac).is_ok())
 }
 
-// Key rotation mechanism
-#[allow(dead_code)] // This struct and its implementation are part of the public API
+/// Key rotation mechanism for managing encryption keys
+#[allow(dead_code)]
 pub struct KeyRotation {
+    /// Current active encryption key
     current_key: Vec<u8>,
+    /// Previous encryption key (if any)
     previous_key: Option<Vec<u8>>,
+    /// Timestamp of last key rotation
     rotation_timestamp: u64,
 }
 
-#[allow(dead_code)] // Implementation is part of the public API
+#[allow(dead_code)]
 impl KeyRotation {
+    /// Creates a new KeyRotation instance with an initial key
     pub fn new(initial_key: Vec<u8>) -> Self {
         Self {
             current_key: initial_key,
@@ -548,6 +814,7 @@ impl KeyRotation {
         }
     }
     
+    /// Rotates to a new key, storing the current key as previous
     pub fn rotate_key(&mut self, new_key: Vec<u8>) {
         self.previous_key = Some(self.current_key.clone());
         self.current_key = new_key;
@@ -557,10 +824,12 @@ impl KeyRotation {
             .as_secs();
     }
     
+    /// Returns the current active key
     pub fn get_current_key(&self) -> &[u8] {
         &self.current_key
     }
     
+    /// Attempts decryption with current and previous keys
     pub fn try_decrypt(&self, data: &[u8]) -> Result<Vec<u8>, EncryptionError> {
         // Try current key first
         match decrypt_xchacha20(data, &self.current_key) {

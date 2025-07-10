@@ -1,3 +1,34 @@
+//! ZLT (Zero Latency Transfer) - Main Application Entry Point
+//! 
+//! This module serves as the main entry point for the ZLT application, a secure file transfer
+//! service with built-in authentication, tunneling, and stealth capabilities.
+//! 
+//! # Features
+//! 
+//! * Web-based file server with authentication
+//! * Automatic ngrok tunnel creation for public access
+//! * Stealth operations for secure execution
+//! * Self-destruct capability for secure termination
+//! * Dynamic port allocation
+//! * Telegram notifications for status updates
+//! 
+//! # Architecture
+//! 
+//! The application is built using the Actix-web framework and consists of several key components:
+//! * Authentication system with login page
+//! * File server for handling uploads and downloads
+//! * Background services for tunneling and connectivity monitoring
+//! * Stealth operations for secure execution
+//! 
+//! # Security
+//! 
+//! The application implements several security measures:
+//! * Session-based authentication
+//! * Encrypted file transfers
+//! * Stealth operations to avoid detection
+//! * Self-destruct capability
+//! * Secure configuration handling
+
 mod auth;
 mod config;
 mod connectivity;
@@ -31,12 +62,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 // Global flag to signal shutdown
 static SHUTDOWN_SIGNAL: AtomicBool = AtomicBool::new(false);
 
+/// Structure representing the login form data
 #[derive(Deserialize)]
 struct LoginForm {
     username: String,
     password: String,
 }
 
+/// Handler for serving the login page
+/// 
+/// Returns an HTML response with the login template
 async fn login_page() -> HttpResponse {
     let template = LoginTemplate { error: None };
     match template.render() {
@@ -47,6 +82,16 @@ async fn login_page() -> HttpResponse {
     }
 }
 
+/// Handler for processing login form submissions
+/// 
+/// # Arguments
+/// 
+/// * `form` - The submitted login form data
+/// * `auth_state` - The application's authentication state
+/// 
+/// # Returns
+/// 
+/// Returns a redirect to the main page on success or the login page with an error on failure
 async fn login_handler(
     form: Form<LoginForm>,
     auth_state: web::Data<AuthState>,
@@ -75,7 +120,11 @@ async fn login_handler(
     }
 }
 
-// Function to start self-destruct timer
+/// Starts the self-destruct timer for automatic shutdown
+/// 
+/// # Arguments
+/// 
+/// * `duration` - The time until shutdown
 async fn start_self_destruct_timer(duration: Duration) {
     info!("Self-destruct timer started for {} seconds", duration.as_secs());
     sleep(duration).await;
@@ -83,6 +132,14 @@ async fn start_self_destruct_timer(duration: Duration) {
     SHUTDOWN_SIGNAL.store(true, Ordering::SeqCst);
 }
 
+/// Main application entry point
+/// 
+/// Sets up and runs the HTTP server with all required services:
+/// * Authentication
+/// * File server
+/// * Ngrok tunneling
+/// * Connectivity monitoring
+/// * Stealth operations
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
     // Initialize logger

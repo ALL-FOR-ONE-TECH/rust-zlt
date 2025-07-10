@@ -1427,9 +1427,9 @@ fn render_pdf_preview_page(metadata: &PreviewMetadata, file_path: &str) -> Strin
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>PDF Preview: {}</title>
+    <title>PDF Preview: {0}</title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
     <style>
         :root {{
             --primary: #3b82f6;
@@ -1443,6 +1443,9 @@ fn render_pdf_preview_page(metadata: &PreviewMetadata, file_path: &str) -> Strin
             font-family: 'Inter', sans-serif;
             padding: 2rem;
             margin: 0;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
         }}
         .preview-header {{
             display: flex;
@@ -1478,171 +1481,451 @@ fn render_pdf_preview_page(metadata: &PreviewMetadata, file_path: &str) -> Strin
             display: inline-flex;
             align-items: center;
             transition: all 0.2s;
+            border: none;
+            cursor: pointer;
         }}
         .preview-btn:hover {{
             opacity: 0.9;
         }}
-        #pdf-container {{
-            background: white;
-            padding: 2rem;
-            border-radius: 0.5rem;
-            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
-            margin: 0 auto;
-            max-width: 1000px;
-        }}
-        .pdf-controls {{
+        .preview-layout {{
             display: flex;
-            justify-content: center;
-            gap: 1rem;
-            margin-bottom: 1rem;
+            gap: 1.5rem;
+            flex: 1;
+            padding: 1rem;
+            height: calc(100vh - 120px);
+            overflow: hidden;
         }}
-        #page-num {{
+        .thumbnail-sidebar {{
+            width: 180px;
+            flex-shrink: 0;
+            background: rgba(0, 0, 0, 0.2);
+            border-radius: 0.5rem;
+            padding: 0.75rem;
+            overflow-y: auto;
+            height: 100%;
+            position: sticky;
+            top: 0;
+        }}
+        .thumbnail-list {{
+            display: flex;
+            flex-direction: column;
+            gap: 0.75rem;
+        }}
+        .thumbnail-item {{
+            position: relative;
+            cursor: pointer;
+            border-radius: 0.375rem;
+            overflow: hidden;
+            transition: all 0.2s;
+            background: rgba(255, 255, 255, 0.05);
+            padding: 0.25rem;
+        }}
+        .thumbnail-item:hover {{
+            transform: translateY(-2px);
             background: rgba(255, 255, 255, 0.1);
-            border: none;
-            color: var(--text);
-            padding: 0.25rem 0.5rem;
-            border-radius: 0.25rem;
-            width: 4rem;
-            text-align: center;
         }}
-        canvas {{
-            max-width: 100%;
+        .thumbnail-item.active {{
+            outline: 2px solid var(--primary);
+            background: rgba(59, 130, 246, 0.1);
+        }}
+        .thumbnail-canvas {{
+            width: 100%;
             height: auto;
+            display: block;
+            background: white;
+            border-radius: 0.25rem;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+        }}
+        .thumbnail-number {{
+            position: absolute;
+            bottom: 0.25rem;
+            right: 0.25rem;
+            background: rgba(0, 0, 0, 0.75);
+            color: white;
+            padding: 0.125rem 0.375rem;
+            border-radius: 0.25rem;
+            font-size: 0.75rem;
+            backdrop-filter: blur(4px);
+        }}
+        .preview-container {{
+            flex: 1;
+            background: white;
+            border-radius: 0.5rem;
+            overflow: hidden;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            height: 100%;
+        }}
+        #pdf-viewer {{
+            max-width: 100%;
+            max-height: 100%;
+            display: block;
         }}
         #loading {{
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.8);
+            color: white;
+            padding: 1rem 2rem;
+            border-radius: 0.5rem;
+            backdrop-filter: blur(8px);
+            z-index: 100;
+        }}
+        #pdf-controls {{
+            position: fixed;
+            bottom: 2rem;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0, 0, 0, 0.85);
+            padding: 0.75rem 1rem;
+            border-radius: 0.75rem;
+            display: flex;
+            gap: 0.75rem;
+            align-items: center;
+            backdrop-filter: blur(8px);
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            z-index: 100;
+        }}
+        #page-num {{
+            color: white;
+            margin: 0 0.75rem;
+            font-size: 0.875rem;
+        }}
+        #zoom-controls {{
+            display: flex;
+            gap: 0.375rem;
+            margin-left: 1rem;
+            border-left: 1px solid rgba(255, 255, 255, 0.2);
+            padding-left: 1rem;
+        }}
+        .control-btn {{
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            color: white;
+            padding: 0.375rem 0.75rem;
+            border-radius: 0.375rem;
+            cursor: pointer;
+            font-size: 0.875rem;
+            transition: all 0.2s;
+        }}
+        .control-btn:hover {{
+            background: rgba(255, 255, 255, 0.2);
+        }}
+        .preview-header {{
+            position: sticky;
+            top: 0;
+            background: var(--bg);
+            padding: 1rem;
+            margin: -1rem -1rem 0;
+            z-index: 10;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        }}
+        .error-message {{
             text-align: center;
             padding: 2rem;
-            color: var(--text-secondary);
+            color: #ef4444;
+            background: rgba(239, 68, 68, 0.1);
+            border-radius: 0.5rem;
+            margin: 1rem 0;
         }}
     </style>
 </head>
 <body>
     <div class="preview-header">
         <div>
-            <div class="preview-title">{}</div>
-            <div class="preview-info">{} bytes - {}</div>
+            <div class="preview-title">{0}</div>
+            <div class="preview-info">{1} bytes - {2}</div>
         </div>
         <div class="preview-actions">
-            <a href="/?p={}" class="preview-btn">Back to folder</a>
-            <a href="/download?p={}" class="preview-btn">Download</a>
+            <a href="/?p={3}" class="preview-btn">Back to folder</a>
+            <a href="/download?p={4}" class="preview-btn">Download</a>
         </div>
     </div>
-    <div class="pdf-controls">
-        <button id="prev" class="preview-btn">Previous</button>
-        <div style="display: flex; align-items: center; gap: 0.5rem;">
-            <span>Page:</span>
-            <input type="number" id="page-num" min="1" value="1">
-            <span>of <span id="page-count">0</span></span>
+    <div class="preview-layout">
+        <div class="thumbnail-sidebar">
+            <div class="thumbnail-list" id="thumbnail-list"></div>
         </div>
-        <button id="next" class="preview-btn">Next</button>
+        <div class="preview-container">
+            <div id="loading">Loading PDF...</div>
+            <canvas id="pdf-viewer"></canvas>
+        </div>
     </div>
-    <div id="pdf-container">
-        <div id="loading">Loading PDF...</div>
-        <canvas id="pdf-render"></canvas>
+    <div id="pdf-controls">
+        <button class="control-btn" id="prev">Previous</button>
+        <span id="page-num">Page: 1 / 1</span>
+        <button class="control-btn" id="next">Next</button>
+        <div id="zoom-controls">
+            <button class="control-btn" id="zoom-out">-</button>
+            <button class="control-btn" id="zoom-reset">100%</button>
+            <button class="control-btn" id="zoom-in">+</button>
+        </div>
     </div>
     <script>
-        // Configure PDF.js worker
-        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.worker.min.js';
+        // Initialize PDF.js
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
         
-        let pdfDoc = null,
-            pageNum = 1,
-            pageRendering = false,
-            pageNumPending = null,
-            scale = 1.5;
+        let pdfDoc = null;
+        let pageNum = 1;
+        let scale = 1.0;
+        const canvas = document.getElementById('pdf-viewer');
+        const ctx = canvas.getContext('2d');
+        const loading = document.getElementById('loading');
+        const thumbnailList = document.getElementById('thumbnail-list');
+        
+        // Load the PDF
+        const loadingTask = pdfjsLib.getDocument({{
+            url: '/download?p={4}',
+            withCredentials: true
+        }});
+
+        loadingTask.promise.then(async function(pdf) {{
+            pdfDoc = pdf;
+            document.getElementById('page-num').textContent = `Page: ${{pageNum}} / ${{pdf.numPages}}`;
+            loading.style.display = 'none';
             
-        const canvas = document.getElementById('pdf-render'),
-              ctx = canvas.getContext('2d'),
-              loading = document.getElementById('loading');
-        
-        function renderPage(num) {{
-            pageRendering = true;
-            pdfDoc.getPage(num).then(function(page) {{
-                const viewport = page.getViewport({{scale: scale}});
-                canvas.height = viewport.height;
-                canvas.width = viewport.width;
+            // Generate thumbnails
+            for (let i = 1; i <= pdf.numPages; i++) {{
+                const thumbnailItem = document.createElement('div');
+                thumbnailItem.className = `thumbnail-item${{i === 1 ? ' active' : ''}}`;
+                thumbnailItem.innerHTML = `
+                    <canvas class="thumbnail-canvas" id="thumbnail-${{i}}"></canvas>
+                    <div class="thumbnail-number">Page ${{i}}</div>
+                `;
+                thumbnailList.appendChild(thumbnailItem);
                 
-                const renderContext = {{
-                    canvasContext: ctx,
+                // Load thumbnail
+                const page = await pdf.getPage(i);
+                const viewport = page.getViewport({{ scale: 0.2 }});
+                const thumbnailCanvas = document.getElementById(`thumbnail-${{i}}`);
+                thumbnailCanvas.height = viewport.height;
+                thumbnailCanvas.width = viewport.width;
+                
+                await page.render({{
+                    canvasContext: thumbnailCanvas.getContext('2d'),
                     viewport: viewport
-                }};
+                }}).promise;
                 
-                loading.style.display = 'none';
-                canvas.style.display = 'block';
-                
-                const renderTask = page.render(renderContext);
-                renderTask.promise.then(function() {{
-                    pageRendering = false;
-                    if (pageNumPending !== null) {{
-                        renderPage(pageNumPending);
-                        pageNumPending = null;
-                    }}
+                // Add click handler
+                thumbnailItem.addEventListener('click', () => {{
+                    pageNum = i;
+                    renderPage(i);
+                    updateActiveThumbnail();
                 }});
+            }}
+            
+            renderPage(pageNum);
+        }}).catch(function(error) {{
+            console.error('Error loading PDF:', error);
+            loading.innerHTML = `
+                <div class="error-message">
+                    <p>Error loading PDF.</p>
+                    <p>Please try downloading the file instead.</p>
+                    <p><small>Error: ${{error.message}}</small></p>
+                </div>
+            `;
+        }});
+        
+        function updateActiveThumbnail() {{
+            document.querySelectorAll('.thumbnail-item').forEach((item, index) => {{
+                item.classList.toggle('active', index + 1 === pageNum);
             }});
             
-            document.getElementById('page-num').value = num;
-        }}
-        
-        function queueRenderPage(num) {{
-            if (pageRendering) {{
-                pageNumPending = num;
-            }} else {{
-                renderPage(num);
+            // Scroll thumbnail into view
+            const activeThumbnail = document.querySelector('.thumbnail-item.active');
+            if (activeThumbnail) {{
+                activeThumbnail.scrollIntoView({{ behavior: 'smooth', block: 'nearest' }});
             }}
         }}
         
-        function onPrevPage() {{
+        function renderPage(num) {{
+            loading.style.display = 'block';
+            pdfDoc.getPage(num).then(function(page) {{
+                // Get device pixel ratio and container size
+                const pixelRatio = window.devicePixelRatio || 1;
+                const containerWidth = canvas.parentElement.clientWidth;
+                
+                // Calculate scale to fit the page width within the container
+                const viewport = page.getViewport({{ scale: 1.0 }});
+                const scaleRequired = (containerWidth / viewport.width);
+                scale = Math.min(scaleRequired, 1.5); // Allow slightly larger than 100% for better clarity
+                
+                // Create viewport with device pixel ratio considered
+                const scaledViewport = page.getViewport({{ scale: scale * pixelRatio }});
+                
+                // Set canvas size with pixel ratio for sharp rendering
+                canvas.style.width = Math.floor(scaledViewport.width / pixelRatio) + 'px';
+                canvas.style.height = Math.floor(scaledViewport.height / pixelRatio) + 'px';
+                canvas.width = Math.floor(scaledViewport.width);
+                canvas.height = Math.floor(scaledViewport.height);
+                
+                // Configure canvas context for better rendering
+                const ctx = canvas.getContext('2d', {{ alpha: false }});
+                ctx.imageSmoothingEnabled = true;
+                ctx.imageSmoothingQuality = 'high';
+                
+                const renderContext = {{
+                    canvasContext: ctx,
+                    viewport: scaledViewport,
+                    enableWebGL: true,
+                    renderInteractiveForms: true
+                }};
+                
+                return page.render(renderContext).promise.then(() => {{
+                    loading.style.display = 'none';
+                    document.getElementById('page-num').textContent = `Page: ${{num}} / ${{pdfDoc.numPages}}`;
+                    updateActiveThumbnail();
+                }});
+            }}).catch(error => {{
+                console.error('Error rendering page:', error);
+                loading.innerHTML = `
+                    <div class="error-message">
+                        <p>Error rendering page ${{num}}.</p>
+                        <p>Please try downloading the file instead.</p>
+                    </div>
+                `;
+            }});
+        }}
+        
+        // Also update thumbnail rendering for better quality
+        async function renderThumbnail(page, index) {{
+            const pixelRatio = window.devicePixelRatio || 1;
+            const viewport = page.getViewport({{ scale: 0.2 * pixelRatio }});
+            const thumbnailCanvas = document.getElementById(`thumbnail-${{index}}`);
+            
+            // Set thumbnail canvas size with pixel ratio
+            thumbnailCanvas.style.width = Math.floor(viewport.width / pixelRatio) + 'px';
+            thumbnailCanvas.style.height = Math.floor(viewport.height / pixelRatio) + 'px';
+            thumbnailCanvas.width = Math.floor(viewport.width);
+            thumbnailCanvas.height = Math.floor(viewport.height);
+            
+            const ctx = thumbnailCanvas.getContext('2d', {{ alpha: false }});
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            
+            await page.render({{
+                canvasContext: ctx,
+                viewport: viewport,
+                enableWebGL: true
+            }}).promise;
+        }}
+        
+        // Update the thumbnail generation in the PDF loading section
+        loadingTask.promise.then(async function(pdf) {{
+            pdfDoc = pdf;
+            document.getElementById('page-num').textContent = `Page: ${{pageNum}} / ${{pdf.numPages}}`;
+            loading.style.display = 'none';
+            
+            // Generate thumbnails with improved quality
+            for (let i = 1; i <= pdf.numPages; i++) {{
+                const thumbnailItem = document.createElement('div');
+                thumbnailItem.className = `thumbnail-item${{i === 1 ? ' active' : ''}}`;
+                thumbnailItem.innerHTML = `
+                    <canvas class="thumbnail-canvas" id="thumbnail-${{i}}"></canvas>
+                    <div class="thumbnail-number">Page ${{i}}</div>
+                `;
+                thumbnailList.appendChild(thumbnailItem);
+                
+                // Load thumbnail with better quality
+                const page = await pdf.getPage(i);
+                await renderThumbnail(page, i);
+                
+                thumbnailItem.addEventListener('click', () => {{
+                    pageNum = i;
+                    renderPage(i);
+                    updateActiveThumbnail();
+                }});
+            }}
+            
+            renderPage(pageNum);
+        }}).catch(function(error) {{
+            console.error('Error loading PDF:', error);
+            loading.innerHTML = `
+                <div class="error-message">
+                    <p>Error loading PDF.</p>
+                    <p>Please try downloading the file instead.</p>
+                    <p><small>Error: ${{error.message}}</small></p>
+                </div>
+            `;
+        }});
+        
+        // Previous page
+        document.getElementById('prev').addEventListener('click', function() {{
             if (pageNum <= 1) return;
             pageNum--;
-            queueRenderPage(pageNum);
-        }}
-        
-        function onNextPage() {{
-            if (pageNum >= pdfDoc.numPages) return;
-            pageNum++;
-            queueRenderPage(pageNum);
-        }}
-        
-        // Load the PDF
-        pdfjsLib.getDocument('{}').promise.then(function(pdfDoc_) {{
-            pdfDoc = pdfDoc_;
-            document.getElementById('page-count').textContent = pdfDoc.numPages;
             renderPage(pageNum);
         }});
         
-        document.getElementById('prev').addEventListener('click', onPrevPage);
-        document.getElementById('next').addEventListener('click', onNextPage);
+        // Next page
+        document.getElementById('next').addEventListener('click', function() {{
+            if (pageNum >= pdfDoc.numPages) return;
+            pageNum++;
+            renderPage(pageNum);
+        }});
         
-        // Handle manual page input
-        document.getElementById('page-num').addEventListener('change', function() {{
-            const num = parseInt(this.value);
-            if (num && num > 0 && num <= pdfDoc.numPages) {{
-                pageNum = num;
-                queueRenderPage(num);
+        // Zoom controls with adjusted scale calculation
+        document.getElementById('zoom-in').addEventListener('click', function() {{
+            const containerWidth = canvas.parentElement.clientWidth;
+            const currentWidth = canvas.width;
+            const newScale = scale * 1.2;
+            if (currentWidth * 1.2 <= containerWidth * 2) {{ // Limit max zoom to 200% of container width
+                scale = newScale;
+                renderPage(pageNum);
+            }}
+        }});
+        
+        document.getElementById('zoom-out').addEventListener('click', function() {{
+            const containerWidth = canvas.parentElement.clientWidth;
+            const viewport = pdfDoc.getPage(pageNum).then(page => {{
+                const baseViewport = page.getViewport({{ scale: 1.0 }});
+                const minScale = containerWidth / baseViewport.width * 0.5; // Don't scale smaller than 50% of fit-width
+                const newScale = scale * 0.8;
+                if (newScale >= minScale) {{
+                    scale = newScale;
+                    renderPage(pageNum);
+                }}
+            }});
+        }});
+        
+        document.getElementById('zoom-reset').addEventListener('click', function() {{
+            pdfDoc.getPage(pageNum).then(page => {{
+                const containerWidth = canvas.parentElement.clientWidth;
+                const viewport = page.getViewport({{ scale: 1.0 }});
+                scale = containerWidth / viewport.width;
+                renderPage(pageNum);
+            }});
+        }});
+        
+        // Keyboard navigation
+        document.addEventListener('keydown', function(e) {{
+            if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {{
+                document.getElementById('prev').click();
+            }} else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {{
+                document.getElementById('next').click();
             }}
         }});
     </script>
 </body>
 </html>"#,
         metadata.name,
-        metadata.name,
         metadata.size,
         metadata.content_type,
-        Path::new(&metadata.name).parent().unwrap_or(Path::new("/")).to_string_lossy(),
-        urlencoding::encode(&metadata.name),
-        file_path
+        Path::new(file_path).parent().unwrap_or(Path::new("/")).to_string_lossy(),
+        urlencoding::encode(file_path)
     )
 }
 
 fn render_office_preview_page(metadata: &PreviewMetadata, file_path: &str) -> String {
-    // Get the absolute URL for the file
-    let file_url = format!("{}{}", "http://localhost:8080", file_path); // Replace with actual domain
-
     format!(r#"<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Document Preview: {}</title>
+    <title>Document Preview: {0}</title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
     <style>
         :root {{
@@ -1690,47 +1973,93 @@ fn render_office_preview_page(metadata: &PreviewMetadata, file_path: &str) -> St
             display: inline-flex;
             align-items: center;
             transition: all 0.2s;
+            border: none;
+            cursor: pointer;
         }}
         .preview-btn:hover {{
             opacity: 0.9;
         }}
         .preview-container {{
             flex: 1;
-            background: white;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 2rem;
+            background: rgba(0, 0, 0, 0.2);
             border-radius: 0.5rem;
-            overflow: hidden;
-            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            text-align: center;
         }}
-        iframe {{
-            width: 100%;
-            height: 100%;
-            border: none;
+        .preview-icon {{
+            font-size: 4rem;
+            margin-bottom: 1rem;
+            color: var(--primary);
+        }}
+        .preview-message {{
+            margin-bottom: 2rem;
+            color: var(--text-secondary);
+        }}
+        .preview-actions-large {{
+            display: flex;
+            gap: 1rem;
+        }}
+        .preview-btn-large {{
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 1.5rem;
+            border-radius: 0.5rem;
+            background: rgba(59, 130, 246, 0.1);
+            border: 1px solid rgba(59, 130, 246, 0.2);
+            color: var(--text);
+            text-decoration: none;
+            transition: all 0.2s;
+        }}
+        .preview-btn-large:hover {{
+            background: rgba(59, 130, 246, 0.2);
+            transform: translateY(-2px);
+        }}
+        .preview-btn-icon {{
+            font-size: 2rem;
+            margin-bottom: 0.5rem;
+        }}
+        .preview-btn-text {{
+            font-size: 0.875rem;
+            color: var(--text-secondary);
         }}
     </style>
 </head>
 <body>
     <div class="preview-header">
         <div>
-            <div class="preview-title">{}</div>
-            <div class="preview-info">{} bytes - {}</div>
+            <div class="preview-title">{0}</div>
+            <div class="preview-info">{1} bytes - {2}</div>
         </div>
         <div class="preview-actions">
-            <a href="/?p={}" class="preview-btn">Back to folder</a>
-            <a href="/download?p={}" class="preview-btn">Download</a>
+            <a href="/?p={3}" class="preview-btn">Back to folder</a>
         </div>
     </div>
     <div class="preview-container">
-        <iframe src="https://view.officeapps.live.com/op/embed.aspx?src={}" frameborder="0" allowfullscreen="true"></iframe>
+        <div class="preview-icon">📄</div>
+        <div class="preview-message">
+            This file type requires an external application to view.<br>
+            Please choose an option below:
+        </div>
+        <div class="preview-actions-large">
+            <a href="/download?p={4}" class="preview-btn-large" download>
+                <div class="preview-btn-icon">⬇️</div>
+                <div class="preview-btn-text">Download and open with your default application</div>
+            </a>
+        </div>
     </div>
 </body>
 </html>"#,
         metadata.name,
-        metadata.name,
         metadata.size,
         metadata.content_type,
-        Path::new(&metadata.name).parent().unwrap_or(Path::new("/")).to_string_lossy(),
-        urlencoding::encode(&metadata.name),
-        urlencoding::encode(&file_url)
+        Path::new(file_path).parent().unwrap_or(Path::new("/")).to_string_lossy(),
+        urlencoding::encode(file_path)
     )
 }
 
@@ -1966,3 +2295,4 @@ fn render_3d_preview_page(metadata: &PreviewMetadata, file_path: &str) -> String
         file_path
     )
 }
+
