@@ -1,30 +1,31 @@
 [Unit]
-Description=ZLT (Zero Latency Transfer) Service
-After=network-online.target
-Wants=network-online.target
-StartLimitIntervalSec=0
-StartLimitBurst=5
+Description=ZTL (Zero Time Link) Service
+After=network.target
 
 [Service]
 Type=simple
 Restart=always
-RestartSec=5
-User=%i
-Group=%i
-WorkingDirectory=/var/lib/zlt
-ExecStart=/usr/local/bin/zlt
+RestartSec=1
+StartLimitInterval=0
+User=ztl
+Group=ztl
+UMask=027
 Environment=RUST_LOG=info
-# Ensure proper permissions
-UMask=0002
-# Add required capabilities
-AmbientCapabilities=CAP_DAC_READ_SEARCH
-# Ensure proper file access
-ReadWritePaths=/var/lib/zlt
-ReadWritePaths=/home
 
-# Network related settings
-TimeoutStartSec=30
-TimeoutStopSec=30
+WorkingDirectory=/var/lib/ztl
+ExecStart=/usr/local/bin/ztl
+
+# Security
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/ztl
+NoNewPrivileges=true
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
 
 [Install]
 WantedBy=multi-user.target 

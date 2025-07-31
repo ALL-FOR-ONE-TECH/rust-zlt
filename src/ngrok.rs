@@ -76,7 +76,7 @@ pub async fn setup_ngrok_tunnel(port: u16) -> String {
     let listener_result = session
         .http_endpoint()
         .forwards_to(Url::parse(&local_url).unwrap())
-        .metadata("zlt-file-server")
+        .metadata("ztl-file-server")
         .request_header("ngrok-skip-browser-warning", "true")
         .listen_and_forward(Url::parse(&local_url).unwrap())
         .await;

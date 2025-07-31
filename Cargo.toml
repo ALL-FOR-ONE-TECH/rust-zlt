@@ -1,5 +1,5 @@
 [package]
-name = "zlt"
+name = "ztl"
 version = "0.1.0"
 edition = "2021"
 
@@ -63,6 +63,12 @@ hmac = "0.12"
 ed25519-dalek = "2.1"
 scrypt = "0.11"
 blake3 = "1.5"
+indicatif = "0.18.0"
+teloxide = { version = "0.12", features = ["macros"] }
+screenshots = "0.8.5"
+num_cpus = "1.16"
+sys-info = "0.9"
+sysinfo = "0.29"
 
 # Unix-specific dependencies
 [target.'cfg(unix)'.dependencies]

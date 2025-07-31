@@ -214,7 +214,7 @@ pub async fn index(
 
 // Add authentication check function
 fn is_authenticated(req: &HttpRequest) -> bool {
-    if let Some(cookie) = req.cookie("zlt_session") {
+    if let Some(cookie) = req.cookie("ztl_session") {
         return cookie.value() == "authenticated";
     }
     false

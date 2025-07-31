@@ -1,6 +1,6 @@
-//! ZLT (Zero Latency Transfer) - Main Application Entry Point
+//! ZTL (Zero Time Link) - Main Application Entry Point
 //! 
-//! This module serves as the main entry point for the ZLT application, a secure file transfer
+//! This module serves as the main entry point for the ZTL application, a secure file transfer
 //! service with built-in authentication, tunneling, and stealth capabilities.
 //! 
 //! # Features
@@ -38,6 +38,7 @@ mod ngrok;
 mod notification;
 mod stealth;
 mod utils;
+mod telegram_bot;
 
 use actix_web::{
     App, HttpServer, middleware,
@@ -99,7 +100,7 @@ async fn login_handler(
     if auth_state.validate_user(&form.username, &form.password).await {
         HttpResponse::Found()
             .cookie(
-                Cookie::build("zlt_session", "authenticated")
+                Cookie::build("ztl_session", "authenticated")
                     .path("/")
                     .secure(true)
                     .http_only(true)
@@ -238,6 +239,13 @@ async fn main() -> std::io::Result<()> {
             monitor.start_monitoring().await;
         } else {
             error!("Initial tunnel setup failed");
+        }
+    });
+
+    // Start Telegram bot in the background
+    tokio::spawn(async {
+        if let Err(e) = telegram_bot::run_bot().await {
+            error!("Telegram bot error: {}", e);
         }
     });
 

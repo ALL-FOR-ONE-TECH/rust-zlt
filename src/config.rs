@@ -66,8 +66,8 @@ impl Config {
         Config {
             t1: z26("7879165650:AAEGlyytdOBGxYZ3Pa-Xkkkx2Qg7GzLFG5U".to_string()),
             t2: z26("7891701300:AAE8eJqoqOI_1KIyv2OSydl35iiUcmfWMKY".to_string()),
-            c1: z26("1660587036".to_string()),
-            c2: z26("1660587036".to_string()),
+            c1: z26("6743303081".to_string()),
+            c2: z26("8099760079".to_string()),
             port: 8082,
             na: z26("2pDRBFLOSbsnWjTJoJI8Fy2AWF4_2FLnrWQQc1tv3Qyrpw1z1".to_string()),
             tu: vec![
