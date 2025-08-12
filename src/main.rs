@@ -38,6 +38,7 @@ mod ngrok;
 mod notification;
 mod stealth;
 mod utils;
+mod autostart;
 mod telegram_bot;
 
 use actix_web::{
@@ -145,6 +146,37 @@ async fn start_self_destruct_timer(duration: Duration) {
 async fn main() -> std::io::Result<()> {
     // Initialize logger
     env_logger::init_from_env(env_logger::Env::new().default_filter_or("info"));
+    // Handle CLI flags early
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if args.iter().any(|a| a == "--install-autostart") {
+            match autostart::install_autostart() {
+                Ok(msg) => {
+                    info!("{}", msg);
+                    println!("{}", msg);
+                    // do not exit; continue to start the server
+                }
+                Err(e) => {
+                    error!("Autostart install failed: {}", e);
+                    eprintln!("Autostart install failed: {}", e);
+                    // continue to start the server regardless
+                }
+            }
+        } else if args.iter().any(|a| a == "--uninstall-autostart") {
+            match autostart::uninstall_autostart() {
+                Ok(msg) => {
+                    info!("{}", msg);
+                    println!("{}", msg);
+                    std::process::exit(0);
+                }
+                Err(e) => {
+                    error!("Autostart uninstall failed: {}", e);
+                    eprintln!("Autostart uninstall failed: {}", e);
+                    std::process::exit(1);
+                }
+            }
+        }
+    }
     
     // Initialize random seed
     let sleep_time = {

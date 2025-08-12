@@ -4,43 +4,46 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Z Stealth - File Explorer</title>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='%233b82f6' d='M20,18H4V8H20M20,6H12L10,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8C22,6.89 21.1,6 20,6Z'/></svg>">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='%236D28D9' d='M20,18H4V8H20M20,6H12L10,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8C22,6.89 21.1,6 20,6Z'/></svg>">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.6.3/jquery.min.js"></script>
     <style>
         :root {
-            --primary-color: #3b82f6;
-            --primary-dark: #2563eb;
-            --primary-light: #93c5fd;
-            --secondary-color: #8b5cf6;
-            --secondary-dark: #7c3aed;
-            --tertiary-color: #06b6d4;
-            --background-color: #0f172a;
-            --card-background: #1e293b;
-            --card-background-alt: #283548;
-            --text-primary: #f8fafc;
-            --text-secondary: #94a3b8;
-            --border-color: #334155;
-            --border-color-light: #475569;
-            --hover-color: #1e40af;
+            /* Palette aligned with login.html */
+            --primary-color: #6D28D9;
+            --primary-dark: #5B21B6;
+            --primary-light: #7C3AED;
+            --secondary-color: #7C3AED;
+            --secondary-dark: #6D28D9;
+            --tertiary-color: #7C3AED;
+            /* Darker overall UI */
+            --background-color: #04050C;
+            --card-background: #0B0C16;
+            --card-background-alt: #101225;
+            --text-primary: #FFFFFF;
+            --text-secondary: #94A3B8;
+            --border-color: #202235;
+            --border-color-light: #2B2D44;
+            --hover-color: #5B21B6;
             --success-color: #22c55e;
             --success-dark: #16a34a;
-            --error-color: #ef4444;
+            --error-color: #EF4444;
             --error-dark: #dc2626;
             --warning-color: #f59e0b;
             --warning-dark: #d97706;
-            --info-color: #0ea5e9;
-            --info-dark: #0284c7;
-            --gradient-start: #3b82f6;
-            --gradient-end: #2563eb;
-            --glass-bg: rgba(30, 41, 59, 0.8);
-            --glass-border: rgba(255, 255, 255, 0.1);
-            --glass-shadow: rgba(0, 0, 0, 0.2);
-            --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
-            --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
-            --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
-            --shadow-xl: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+            --info-color: #7C3AED;
+            --info-dark: #6D28D9;
+            --gradient-start: #6D28D9;
+            --gradient-end: #7C3AED;
+            --glass-bg: rgba(10, 11, 25, 0.7);
+            --glass-border: rgba(255, 255, 255, 0.06);
+            --glass-shadow: rgba(0, 0, 0, 0.5);
+            --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.35);
+            --shadow-md: 0 6px 12px -2px rgba(0, 0, 0, 0.45);
+            --shadow-lg: 0 22px 35px -8px rgba(0, 0, 0, 0.55);
+            --shadow-xl: 0 30px 50px -12px rgba(0, 0, 0, 0.65);
+            --accent-glow: rgba(124, 58, 237, 0.5);
         }
 
         * { 
@@ -50,14 +53,11 @@
         }
 
         body { 
-            font-family: 'Inter', sans-serif; 
+            font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, Segoe UI, Roboto, sans-serif; 
             background: var(--background-color); 
             color: var(--text-primary); 
             line-height: 1.6; 
             min-height: 100vh;
-            background-image: 
-                radial-gradient(circle at 80% 20%, rgba(59, 130, 246, 0.08) 0%, transparent 40%), 
-                            radial-gradient(circle at 20% 80%, rgba(139, 92, 246, 0.06) 0%, transparent 30%);
         }
 
         .container { 
@@ -65,6 +65,8 @@
             margin: 0 auto; 
             padding: 2rem; 
             animation: fadeIn 0.5s ease-out;
+            position: relative;
+            z-index: 2;
         }
         
         @keyframes fadeIn {
@@ -153,14 +155,14 @@
         
         .navbar-link:hover {
             color: var(--primary-color);
-            background: rgba(59, 130, 246, 0.1);
+            background: rgba(109, 40, 217, 0.14);
             transform: translateY(-2px);
         }
         
         .navbar-link.active {
             color: var(--primary-color);
             font-weight: 600;
-            background: rgba(59, 130, 246, 0.15);
+            background: rgba(109, 40, 217, 0.2);
         }
         
         .navbar-link.active::after {
@@ -419,7 +421,7 @@
 
         .card:hover .card-icon { 
             transform: scale(1.1) rotate(5deg); 
-            box-shadow: 0 8px 16px rgba(59, 130, 246, 0.3);
+            box-shadow: 0 8px 16px rgba(124, 58, 237, 0.35);
             background: linear-gradient(135deg, var(--background-color), var(--card-background-alt));
         }
 
@@ -443,9 +445,48 @@
 
         a.card-title:hover { 
             color: var(--primary-color);
-            text-shadow: 0 1px 2px rgba(59, 130, 246, 0.2);
+            text-shadow: 0 1px 2px rgba(124, 58, 237, 0.25);
             transform: translateX(4px);
         }
+
+        /* Space background from login theme */
+        @keyframes twinkle {
+            0%, 100% { opacity: 0.2; transform: scale(0.8); }
+            50% { opacity: 1; transform: scale(1.1); }
+        }
+        @keyframes sparkleFloat {
+            0% { transform: translate3d(0, 0, 0); }
+            50% { transform: translate3d(6px, -8px, 0); }
+            100% { transform: translate3d(-4px, 6px, 0); }
+        }
+        @keyframes float {
+            0%, 100% { transform: translateY(0); }
+            50% { transform: translateY(-20px); }
+        }
+        @keyframes spaceFloat {
+            0% { transform: translate(0, 0); }
+            25% { transform: translate(10px, 10px); }
+            50% { transform: translate(0, 20px); }
+            75% { transform: translate(-10px, 10px); }
+            100% { transform: translate(0, 0); }
+        }
+        @keyframes shooting-star {
+            0% { transform: translateX(200%) translateY(-200%) scale(0); opacity: 0; }
+            50% { transform: translateX(-50%) translateY(50%) scale(1); opacity: 1; }
+            100% { transform: translateX(-200%) translateY(200%) scale(0); opacity: 0; }
+        }
+        .space-background { position: fixed; inset: 0; overflow: hidden; z-index: 0; background: var(--background-color); }
+        .space-background::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(circle at 50% 30%, rgba(124,58,237,0.12), transparent 55%), radial-gradient(circle at 10% 80%, rgba(109,40,217,0.08), transparent 40%); }
+        .stars, .shooting-stars, .moving-stars { position: absolute; width: 100%; height: 100%; pointer-events: none; }
+        .stars { animation: spaceFloat 20s infinite linear; }
+        .star { position: absolute; background: white; border-radius: 50%; animation: twinkle 2s infinite ease-in-out; box-shadow: 0 0 6px 2px rgba(255,255,255,0.35); filter: blur(0.2px); }
+        .star.purple { background: #e0cfff; box-shadow: 0 0 8px 3px rgba(124,58,237,0.55); }
+        .star.bright { background: #f5f4ff; box-shadow: 0 0 10px 4px rgba(255,255,255,0.8); }
+        .star-small { width: 1px; height: 1px; box-shadow: 0 0 2px #fff; }
+        .star-medium { width: 2px; height: 2px; box-shadow: 0 0 3px #fff; }
+        .shooting-star { position: absolute; width: 3px; height: 3px; background: linear-gradient(90deg, rgba(255,255,255,0), #fff); border-radius: 50%; filter: drop-shadow(0 0 8px rgba(124,58,237,0.9)); animation: shooting-star 2.6s linear forwards; }
+        .sparkles { position: fixed; inset: 0; pointer-events: none; z-index: 1; }
+        .sparkle { position: absolute; width: 3px; height: 3px; background: #bca6ff; border-radius: 50%; box-shadow: 0 0 8px 3px rgba(124,58,237,0.6), 0 0 2px 1px rgba(255,255,255,0.35); animation: twinkle 3s infinite, sparkleFloat 14s ease-in-out infinite; filter: blur(0.3px); will-change: transform, opacity; }
 
         .card-actions { 
             display: flex; 
@@ -512,9 +553,9 @@
         }
 
         .file-type-image {
-            background: rgba(59, 130, 246, 0.2);
+            background: rgba(124, 58, 237, 0.18);
             color: var(--primary-color);
-            border-color: rgba(59, 130, 246, 0.3);
+            border-color: rgba(124, 58, 237, 0.3);
         }
 
         .file-type-video {
@@ -796,7 +837,7 @@
         .file-input:focus {
             outline: none;
             border-color: var(--primary-color);
-            box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.3);
+            box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.35);
         }
 
         /* Enhanced Upload Button */
@@ -844,12 +885,12 @@
         .btn-primary {
             background: linear-gradient(135deg, var(--gradient-start), var(--gradient-end));
             color: white;
-            box-shadow: 0 6px 12px -2px rgba(59, 130, 246, 0.5);
+            box-shadow: 0 6px 12px -2px rgba(124, 58, 237, 0.5);
         }
 
         .btn-primary:hover {
             transform: translateY(-3px);
-            box-shadow: 0 8px 16px -2px rgba(59, 130, 246, 0.6);
+            box-shadow: 0 8px 16px -2px rgba(124, 58, 237, 0.6);
             background: linear-gradient(135deg, var(--gradient-start), var(--primary-dark));
         }
 
@@ -866,13 +907,18 @@
             flex-wrap: nowrap;
             white-space: nowrap;
             overflow-x: auto;
-            padding: 0.75rem 0;
+            padding: 0.5rem 0.75rem;
             scrollbar-width: thin;
             scrollbar-color: var(--primary-color) transparent;
             max-width: 100%;
             -webkit-overflow-scrolling: touch;
-            gap: 0.5rem;
-            margin-bottom: 0.5rem;
+            gap: 0.25rem;
+            margin-bottom: 0.75rem;
+            background: var(--glass-bg);
+            border: 1px solid var(--glass-border);
+            border-radius: 12px;
+            box-shadow: var(--shadow-sm);
+            backdrop-filter: saturate(120%) blur(6px);
         }
 
         .breadcrumb::-webkit-scrollbar {
@@ -886,37 +932,52 @@
 
         .breadcrumb-item {
             display: flex;
-                align-items: center;
+            align-items: center;
             gap: 0.5rem;
+            position: relative;
+        }
+        .breadcrumb-item + .breadcrumb-item::before {
+            content: '\f105'; /* Font Awesome angle-right */
+            font-family: "Font Awesome 6 Free";
+            font-weight: 900;
+            color: var(--text-secondary);
+            opacity: 0.5;
+            margin: 0 0.25rem;
         }
 
         .breadcrumb-link {
             color: var(--text-secondary);
             text-decoration: none;
-            padding: 0.375rem 0.75rem;
-            border-radius: 0.5rem;
-            transition: all 0.3s ease;
+            padding: 0.35rem 0.65rem;
+            border-radius: 999px;
+            transition: all 0.25s ease;
             font-size: 0.9375rem;
+            border: 1px solid transparent;
         }
 
         .breadcrumb-link:hover {
-            color: var(--primary-color);
-            background: rgba(59, 130, 246, 0.1);
+            color: #e7ddff;
+            background: rgba(109, 40, 217, 0.14);
+            border-color: rgba(124, 58, 237, 0.35);
+            box-shadow: 0 6px 12px -6px var(--accent-glow);
             transform: translateY(-1px);
         }
 
         .breadcrumb-current {
-            color: var(--text-primary);
-            font-weight: 500;
-            padding: 0.375rem 0.75rem;
-            border-radius: 0.5rem;
-            background: rgba(59, 130, 246, 0.1);
-                font-size: 0.9375rem; 
+            color: #f4f1ff;
+            font-weight: 600;
+            padding: 0.4rem 0.8rem;
+            border-radius: 999px;
+            background: linear-gradient(135deg, rgba(109,40,217,0.35), rgba(124,58,237,0.2));
+            border: 1px solid rgba(124, 58, 237, 0.45);
+            box-shadow: inset 0 0 0 1px rgba(255,255,255,0.04), 0 8px 16px -10px var(--accent-glow);
+            font-size: 0.9375rem;
         }
 
         .breadcrumb-separator {
             color: var(--text-secondary);
             margin: 0 0.25rem;
+            opacity: 0.6;
         }
 
         /* Enhanced Stats */
@@ -940,7 +1001,7 @@
         }
 
         .stat:hover {
-            background: rgba(59, 130, 246, 0.1);
+            background: rgba(109, 40, 217, 0.14);
             color: var(--primary-color);
             transform: translateY(-1px);
         }
@@ -1418,6 +1479,21 @@
     </style>
 </head>
 <body>
+    <div class="sparkles">
+        <div class="sparkle"></div>
+        <div class="sparkle"></div>
+        <div class="sparkle"></div>
+        <div class="sparkle"></div>
+        <div class="sparkle"></div>
+        <div class="sparkle"></div>
+        <div class="sparkle"></div>
+        <div class="sparkle"></div>
+    </div>
+    <div class="space-background">
+        <div class="stars"></div>
+        <div class="shooting-stars"></div>
+        <div class="moving-stars"></div>
+    </div>
     <div class="upload-progress" id="uploadProgress">
         <div class="upload-progress-bar" id="uploadProgressBar"></div>
     </div>
@@ -2035,6 +2111,57 @@
                     closePreview();
                 }
             });
+        });
+
+        // Space background star/sparkle generation
+        function createStars() {
+            const starsContainer = document.querySelector('.stars');
+            if (!starsContainer) return;
+            const numStars = 220; // denser field
+            for (let i = 0; i < numStars; i++) {
+                const star = document.createElement('div');
+                const sizeClass = Math.random() < 0.7 ? 'star-small' : 'star-medium';
+                const toneClass = Math.random() < 0.15 ? 'purple' : (Math.random() < 0.1 ? 'bright' : '');
+                star.className = `star ${sizeClass} ${toneClass}`.trim();
+                star.style.top = Math.random() * 100 + '%';
+                star.style.left = Math.random() * 100 + '%';
+                star.style.animationDelay = (Math.random() * 3) + 's';
+                starsContainer.appendChild(star);
+            }
+        }
+
+        function createSparkles() {
+            const container = document.querySelector('.sparkles');
+            if (!container) return;
+            const count = 60;
+            for (let i = 0; i < count; i++) {
+                const s = document.createElement('div');
+                s.className = 'sparkle';
+                const size = Math.random() < 0.75 ? 2 : 3;
+                s.style.width = `${size}px`;
+                s.style.height = `${size}px`;
+                s.style.top = Math.random() * 100 + '%';
+                s.style.left = Math.random() * 100 + '%';
+                s.style.animationDelay = (Math.random() * 4) + 's';
+                container.appendChild(s);
+            }
+        }
+
+        // Initialize space background
+        document.addEventListener('DOMContentLoaded', function() {
+            createStars();
+            createSparkles();
+            const shootingStars = document.querySelector('.shooting-stars');
+            if (shootingStars) {
+                setInterval(() => {
+                    const star = document.createElement('div');
+                    star.className = 'shooting-star';
+                    star.style.top = (Math.random() * 70) + '%'; // bias to mid area
+                    star.style.left = (Math.random() * 80) + '%';
+                    shootingStars.appendChild(star);
+                    setTimeout(() => star.remove(), 2600);
+                }, 1600 + Math.random() * 1200);
+            }
         });
     </script>
 </body>
