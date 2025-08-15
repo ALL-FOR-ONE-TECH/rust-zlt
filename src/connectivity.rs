@@ -1,24 +1,33 @@
-//! Connectivity Module
+//! ZTL's Network Watchdog - Always Keeping You Connected!
 //! 
-//! This module handles network connectivity monitoring and management.
-//! It provides functionality to monitor internet connectivity, manage
-//! ngrok tunnels, and handle reconnection when network issues occur.
+//! Think of this module as your personal network guardian angel. It's constantly checking
+//! if you're still connected to the internet, and if something goes wrong, it jumps into
+//! action to get you back online. No more wondering "Why did my tunnel stop working?"
 //! 
-//! # Features
+//! ## Why Do We Need This?
 //! 
-//! * Internet connectivity monitoring
-//! * Automatic ngrok tunnel reconnection
-//! * DNS and endpoint health checks
-//! * Rate-limited notifications
-//! * Exponential backoff for reconnection attempts
+//! The internet can be unreliable. WiFi drops out, ISPs have hiccups, your laptop goes
+//! to sleep and wakes up on a different network. When that happens, your ngrok tunnel
+//! usually breaks and you lose access to your ZTL server. That's where this module
+//! comes to the rescue!
 //! 
-//! # Architecture
+//! ## How We Monitor Your Connection
 //! 
-//! The module uses a multi-layered approach to connectivity monitoring:
-//! 1. DNS checks for basic connectivity
-//! 2. HTTP endpoint checks for internet access
-//! 3. Ngrok tunnel monitoring
-//! 4. Automatic reconnection with backoff
+//! We use a multi-layered detective approach:
+//! * **DNS Checks**: Can we still resolve domain names? (Tests Cloudflare, Google, OpenDNS)
+//! * **Endpoint Tests**: Can we actually reach websites like Google and GitHub?
+//! * **Tunnel Health**: Is your ngrok tunnel still responding to requests?
+//! * **Smart Recovery**: When something breaks, we automatically fix it!
+//! 
+//! ## The Smart Reconnection System
+//! 
+//! When we detect a problem, we don't panic. Instead, we:
+//! 1. Wait a moment to see if it's just a temporary glitch
+//! 2. Try to reconnect with exponential backoff (start fast, slow down if it keeps failing)
+//! 3. Send you a Telegram notification when we're back online
+//! 4. Rate-limit notifications so we don't spam you (max 1 every 5 minutes)
+//! 
+//! It's like having a really smart friend who fixes your internet connection while you sleep!
 
 use std::time::Duration;
 use tokio::time::sleep;

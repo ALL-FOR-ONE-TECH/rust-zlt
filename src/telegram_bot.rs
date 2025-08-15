@@ -1,95 +1,56 @@
-/// # Telegram Bot Command & Control Module
-/// 
-/// This module implements a secure command and control (C2) interface via Telegram Bot API.
-/// The bot provides system monitoring and control capabilities with authentication.
-/// 
-/// ## Security Features
-/// - Chat ID validation for command authorization
-/// - Encrypted bot token and chat IDs
-/// - Secure shell session management
-/// - Output sanitization for all commands
-/// 
-/// ## Core Components
-/// 
-/// ### Command Categories
-/// 
-/// 1. Core Commands:
-///    - `/help` - Display available commands
-///    - `/shell` - Start interactive shell session
-///    - `/exit` - Terminate shell session
-/// 
-/// 2. System Monitoring:
-///    - `/ps` - Process list with memory and CPU usage
-///    - `/memoryusage` - Detailed memory statistics
-///    - `/cpuusage` - Per-core CPU utilization
-///    - `/diskusage` - Storage space analysis
-///    - `/systeminfo` - Comprehensive system information
-///    - `/uptime` - System uptime statistics
-/// 
-/// 3. Network Operations:
-///    - `/netstat` - Network interface statistics
-///    - `/connections` - Active network connections
-///    - `/ifconfig` - Network interface configuration
-///    - `/dns` - DNS cache information
-/// 
-/// 4. System Control:
-///    - `/kill` - Process termination
-///    - `/screenshot` - Screen capture
-///    - `/clipboard` - Clipboard content access
-/// 
-/// 5. Environment Information:
-///    - `/users` - System user accounts
-///    - `/env` - Environment variables
-///    - `/pwd` - Current working directory
-/// 
-/// ## Recent Changes
-/// 
-/// ### Removed Commands
-/// - Removed file operations (`/upload`, `/listfiles`)
-/// - Removed service management (`/services`, `/software`)
-/// - Removed system configuration (`/startup`, `/tasks`)
-/// - Removed security tools (`/security`, `/route`, `/firewall`, `/antivirus`)
-/// - Removed logging commands (`/logs`, `/events`)
-/// - Removed directory navigation (`/cd`)
-/// - Removed Python execution (`/python`)
-/// - Removed Windows-specific (`/powershell`)
-/// 
-/// ### Enhanced Features
-/// - Improved shell session management
-/// - Better output formatting with chunking
-/// - Enhanced error handling
-/// - Cross-platform command support
-/// - Detailed process information
-/// - Comprehensive system monitoring
-/// 
-/// ### Security Improvements
-/// - Strict chat ID validation
-/// - Secure command execution
-/// - Safe output handling
-/// - Protected shell sessions
-/// 
-/// ## Usage Notes
-/// 
-/// 1. Shell Session:
-///    - Use `/shell` to start an interactive session
-///    - Commands execute in the session context
-///    - Use `/exit` to terminate safely
-/// 
-/// 2. System Monitoring:
-///    - Process monitoring with memory and CPU stats
-///    - Real-time system resource tracking
-///    - Network connection monitoring
-/// 
-/// 3. Output Handling:
-///    - Large outputs are automatically chunked
-///    - Proper formatting for different data types
-///    - Error messages are properly captured
-/// 
-/// 4. Cross-Platform Support:
-///    - Windows and Unix command variants
-///    - Platform-specific command execution
-///    - Consistent output formatting
-///
+//! ZTL's Remote Command Center - Your System at Your Fingertips!
+//! 
+//! This is where ZTL becomes truly powerful - a secure command and control interface that
+//! turns your smartphone into a remote terminal for your computer. Imagine being able to
+//! check your system status, run commands, and monitor processes from anywhere in the world,
+//! all through a simple Telegram chat!
+//! 
+//! ## Why a Telegram Bot?
+//! 
+//! Telegram bots are perfect for this because:
+//! * **Always Available**: Your phone is always with you, so your commands are too
+//! * **Instant Responses**: No need to SSH or VPN - just send a message
+//! * **Rich Formatting**: Get nicely formatted outputs with colors and code blocks
+//! * **Secure**: Chat IDs act like passwords - only authorized chats can send commands
+//! * **Free**: No SMS costs or special apps required
+//! 
+//! ## What You Can Do
+//! 
+//! Think of this bot as having a knowledgeable system admin friend who's always available:
+//! 
+//! ### 🖥️ System Monitoring
+//! * **`/systeminfo`** - Get a complete overview of your computer (OS, CPU, memory, etc.)
+//! * **`/ps`** - See all running processes with memory and CPU usage
+//! * **`/memoryusage`** - Check how much RAM you're using
+//! * **`/cpuusage`** - Monitor CPU usage per core
+//! * **`/uptime`** - See how long your system has been running
+//! 
+//! ### 🌐 Network Diagnostics  
+//! * **`/dns`** - Check DNS configuration and cache
+//! * **`/clipboard`** - Grab whatever's in your clipboard
+//! 
+//! ### 🛠️ System Control
+//! * **`/shell`** - Start an interactive shell session (like SSH in chat!)
+//! * **`/exit`** - Close the shell session safely
+//! * **`/stopapp`** - Shut down the ZTL application remotely
+//! 
+//! ## The Security Model
+//! 
+//! We take security seriously. Here's how we keep you safe:
+//! 
+//! * **Chat ID Whitelist**: Only pre-configured chat IDs can send commands
+//! * **Encrypted Tokens**: Bot tokens and chat IDs are encrypted in the config
+//! * **Safe Command Execution**: All outputs are sanitized and chunked
+//! * **Session Management**: Shell sessions are properly tracked and cleaned up
+//! 
+//! ## The User Experience
+//! 
+//! Using the bot feels natural and responsive. Long outputs get automatically split
+//! into readable chunks, commands work cross-platform (Windows/Linux/macOS), and
+//! everything is formatted beautifully with code blocks and emojis.
+//! 
+//! It's like having a personal system administrator who never sleeps and responds
+//! instantly to all your questions!
 use std::error::Error;
 use teloxide::{
     prelude::*,

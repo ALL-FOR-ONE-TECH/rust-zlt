@@ -1,42 +1,42 @@
-/// # Encryption Module
-/// 
-/// This module provides a comprehensive suite of cryptographic operations for secure data handling
-/// in the Zero Latency Transfer (ZLT) application. It implements multiple encryption algorithms,
-/// key derivation functions, and secure data transfer mechanisms.
-///
-/// ## Features
-///
-/// - Multiple encryption algorithms (AES-GCM, ChaCha20-Poly1305, XChaCha20-Poly1305)
-/// - Secure key derivation (Argon2id, Scrypt)
-/// - Digital signatures (Ed25519)
-/// - Message authentication (HMAC with SHA-256/SHA-512)
-/// - Secure file transfer with integrity checks
-/// - Key rotation mechanism
-/// - Memory security (secure wiping)
-///
-/// ## Security Considerations
-///
-/// - All cryptographic operations use strong algorithms and recommended parameters
-/// - Keys are properly derived using modern KDFs (Argon2id, Scrypt)
-/// - Memory containing sensitive data is securely wiped
-/// - All operations include proper error handling
-/// - Integrity checks are performed before decryption
-///
-/// ## Example Usage
-///
-/// ```rust
-/// use crate::encryption::{encrypt_sensitive_data, decrypt_sensitive_data};
-///
-/// let data = b"sensitive data";
-/// let password = "strong_password";
-///
-/// // Encrypt sensitive data
-/// let encrypted = encrypt_sensitive_data(data, password)?;
-///
-/// // Decrypt sensitive data
-/// let decrypted = decrypt_sensitive_data(&encrypted, password)?;
-/// assert_eq!(data, &decrypted[..]);
-/// ```
+//! ZTL's Cryptographic Fortress - Where Your Data Gets Its Armor!
+//! 
+//! Welcome to the most secure part of ZTL! This module is like having a team of world-class
+//! cryptographers working 24/7 to protect your data. We don't just encrypt your files -
+//! we wrap them in multiple layers of military-grade protection.
+//! 
+//! ## Why So Much Crypto?
+//! 
+//! Because your data deserves the best protection money can't buy! We use multiple encryption
+//! algorithms because different situations call for different tools:
+//! 
+//! * **AES-256-GCM**: The gold standard - fast, secure, and battle-tested
+//! * **ChaCha20-Poly1305**: Google's favorite - excellent for mobile and low-power devices
+//! * **XChaCha20-Poly1305**: ChaCha20's big brother with extra-large nonces
+//! * **Ed25519**: Lightning-fast digital signatures that prove authenticity
+//! * **Argon2id**: Password-based key derivation that laughs at brute force attacks
+//! * **BLAKE3**: The fastest cryptographic hash that's also incredibly secure
+//! 
+//! ## The Defense-in-Depth Strategy
+//! 
+//! We don't trust just one layer of protection. Instead, we build a fortress:
+//! 1. **Password Hardening**: Your password gets stretched through Argon2id (or Scrypt backup)
+//! 2. **Encryption**: Data gets encrypted with authenticated encryption (no tampering allowed!)
+//! 3. **Integrity Checks**: HMAC and checksums ensure nothing was modified
+//! 4. **Digital Signatures**: Prove that the data really came from who you think it did
+//! 5. **Memory Safety**: Sensitive data gets securely wiped from memory when done
+//! 6. **Key Rotation**: Keys can be rotated for long-term security
+//! 
+//! ## How We Handle Your Secrets
+//! 
+//! Every piece of sensitive data that touches this module gets the royal treatment:
+//! - Passwords are never stored in plain text (we use secure key derivation)
+//! - Random salts and nonces prevent rainbow table attacks
+//! - Memory containing secrets gets zeroed out when we're done
+//! - All operations include proper error handling (no silent failures!)
+//! - Timestamps prevent replay attacks on secure transfers
+//! 
+//! Think of this module as your personal NSA-level security team, but one that actually
+//! works for YOU and protects YOUR privacy!
 use aes_gcm::{aead::{Aead, KeyInit, AeadCore}, Aes256Gcm};
 use aes_gcm::aead::generic_array::GenericArray;
 use base64::{engine::general_purpose::STANDARD, Engine as _};

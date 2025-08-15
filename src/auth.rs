@@ -1,22 +1,28 @@
-//! Authentication Module
+//! # Authentication - The Gatekeeper
 //! 
-//! This module handles user authentication and session management for the ZLT application.
-//! It provides a simple username/password authentication system with SHA-256 password hashing.
+//! This is ZTL's bouncer - it decides who gets in and who doesn't. We keep things simple
+//! but secure, because complexity is the enemy of security.
 //! 
-//! # Features
+//! ## The Philosophy
 //! 
-//! * Username/password authentication
-//! * SHA-256 password hashing with base64 encoding
-//! * Session management
-//! * Login page template rendering
+//! Authentication doesn't have to be complicated to be effective. We use a straightforward
+//! username/password system that would pass most security audits while remaining easy to
+//! manage. No fancy OAuth, no complicated token schemes - just solid, proven technology.
 //! 
-//! # Security
+//! ## What We Do Right
 //! 
-//! The module implements basic security measures:
-//! * Password hashing using SHA-256
-//! * Base64 encoding of hashed passwords
-//! * In-memory user storage
-//! * Concurrent access support through RwLock
+//! * **Proper Password Hashing**: SHA-256 with base64 encoding (no plaintext anywhere!)
+//! * **Session Cookies**: Secure, HTTP-only cookies that can't be stolen via JavaScript
+//! * **Thread-Safe Storage**: Multiple users can authenticate simultaneously without issues
+//! * **Clean Templates**: The login page looks professional, not suspicious
+//! 
+//! ## Security Considerations
+//! 
+//! We're not trying to reinvent the wheel here. We use battle-tested approaches:
+//! - SHA-256 hashing prevents password recovery even if someone gets the database
+//! - Base64 encoding makes the hashes storage-friendly
+//! - RwLock allows concurrent reads while protecting writes
+//! - Default admin credentials are... well, you should probably change those 😉
 
 use askama::Template;
 use serde::{Deserialize, Serialize};
@@ -25,45 +31,44 @@ use tokio::sync::RwLock;
 use sha2::{Sha256, Digest};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 
-/// Template for rendering the login page
+/// The login page template
 /// 
-/// # Fields
-/// 
-/// * `error` - Optional error message to display on the login page
+/// This struct powers our login interface. It's connected to the HTML template and can
+/// show error messages when someone gets their credentials wrong. Simple but effective.
 #[derive(Template)]
 #[template(path = "login.html")]
 pub struct LoginTemplate {
     pub error: Option<String>,
 }
 
-/// Represents a user in the system
+/// A user in our system
 /// 
-/// # Fields
-/// 
-/// * `username` - The user's username
-/// * `password_hash` - Base64 encoded SHA-256 hash of the user's password
+/// Each user is just a username and a hashed password. We never store plaintext passwords
+/// because that would be asking for trouble. The hash is SHA-256 + base64, which is
+/// secure enough for most purposes and readable by humans if needed.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct User {
     username: String,
     password_hash: String,
 }
 
-/// Manages authentication state and user data
+/// The authentication manager
 /// 
-/// # Fields
+/// This is the brains of our authentication system. It holds all users in memory
+/// (using a thread-safe Vec) and provides methods to validate credentials.
 /// 
-/// * `users` - Thread-safe storage for user data
+/// We keep it in memory for speed - no database queries during login storms.
 #[derive(Debug, Clone)]
 pub struct AuthState {
     users: Arc<RwLock<Vec<User>>>,
 }
 
 impl AuthState {
-    /// Creates a new AuthState instance with a default admin user
+    /// Creates a new authentication system with default admin user
     /// 
-    /// The default credentials are:
-    /// * Username: admin
-    /// * Password: admin
+    /// We start with a default admin account (username: admin, password: admin).
+    /// Yes, we know these are terrible credentials, but they're meant to be changed!
+    /// It's just to get you started quickly.
     pub fn new() -> Self {
         let mut users = Vec::new();
         // Add default admin user
@@ -77,16 +82,11 @@ impl AuthState {
         }
     }
 
-    /// Validates user credentials
+    /// Checks if someone's credentials are legit
     /// 
-    /// # Arguments
-    /// 
-    /// * `username` - The username to validate
-    /// * `password` - The password to validate
-    /// 
-    /// # Returns
-    /// 
-    /// Returns true if the credentials are valid, false otherwise
+    /// Give us a username and password, and we'll tell you if they match what we have
+    /// on file. We hash the provided password and compare it against our stored hashes.
+    /// Simple, secure, and fast.
     pub async fn validate_user(&self, username: &str, password: &str) -> bool {
         let users = self.users.read().await;
         let password_hash = hash_password(password);
@@ -97,15 +97,11 @@ impl AuthState {
     }
 }
 
-/// Hashes a password using SHA-256 and encodes it in base64
+/// Turns passwords into unreadable hashes
 /// 
-/// # Arguments
-/// 
-/// * `password` - The password to hash
-/// 
-/// # Returns
-/// 
-/// Returns the base64 encoded SHA-256 hash of the password
+/// This is where the magic happens - we take a plaintext password and turn it into
+/// a cryptographic hash that can't be reversed. Even if someone gets our user database,
+/// they can't recover the original passwords.
 pub fn hash_password(password: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(password.as_bytes());

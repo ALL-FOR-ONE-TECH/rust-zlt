@@ -1,3 +1,56 @@
+//! ZTL's Auto-Magic Startup System - Set It and Forget It!
+//! 
+//! This module is ZTL's way of making sure you never have to manually start the server again.
+//! It's like having a personal assistant who automatically starts ZTL whenever you log into
+//! your computer. No terminal commands, no clicking - it just works!
+//! 
+//! ## Why Auto-Start Matters
+//! 
+//! Imagine you restart your computer and forget to start ZTL. Hours later, you try to access
+//! your files remotely and... nothing works! That's where auto-start saves the day. Once
+//! configured, ZTL will automatically:
+//! 
+//! * Start when you log in to your computer
+//! * Restart if it crashes (resilience built-in)
+//! * Work seamlessly in the background
+//! * Respect your operating system's native service management
+//! 
+//! ## Cross-Platform Magic
+//! 
+//! Different operating systems have different ways of handling auto-start, but we handle
+//! all the complexity for you:
+//! 
+//! ### 🐧 Linux Auto-Start
+//! * **XDG Autostart**: Creates a `.desktop` file that your desktop environment understands
+//! * **Systemd User Service**: For advanced users who want service-level management
+//! * Both methods ensure ZTL starts when you log in and restarts if it fails
+//! 
+//! ### 🍎 macOS Auto-Start  
+//! * **LaunchAgent**: Uses macOS's native service management system
+//! * Integrates with your user session (no root/admin required)
+//! * Automatically logs output for debugging
+//! * Works with macOS's sophisticated process management
+//! 
+//! ## The Installation Process
+//! 
+//! When you run `--install-autostart`, here's what happens behind the scenes:
+//! 
+//! 1. **Binary Copy**: We copy the current ZTL executable to `~/.local/bin/ztl`
+//! 2. **Service Creation**: We create the appropriate service files for your OS
+//! 3. **Service Registration**: We register and start the service with your system
+//! 4. **Immediate Start**: ZTL starts running right away (no reboot needed!)
+//! 
+//! ## The Uninstall Process
+//! 
+//! Need to remove auto-start? `--uninstall-autostart` cleans up everything:
+//! 
+//! 1. **Stop Services**: Gracefully stops any running ZTL instances
+//! 2. **Remove Service Files**: Deletes all auto-start configuration files
+//! 3. **Clean Binary**: Removes the installed ZTL binary
+//! 4. **System Refresh**: Updates service registries to reflect the changes
+//! 
+//! It's designed to be completely reversible - like it was never there!
+
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;

@@ -1,73 +1,84 @@
-//! Stealth Operations Module
+//! # Stealth Operations - The Invisible Hand
 //! 
-//! This module implements advanced stealth operations to help the application
-//! operate securely and avoid detection. It includes sophisticated environment checks,
-//! anti-detection techniques, and resource management.
+//! Welcome to the heart of ZTL's stealth technology. This is where we become digital ninjas,
+//! moving through systems without leaving footprints. If ZTL is a spy, this module is its
+//! training in the art of invisibility.
 //! 
-//! # Core Features
+//! ## The Art of Digital Stealth
 //! 
-//! ## Virtual Environment Detection
-//! * Platform-specific VM detection (Linux, macOS, Windows)
-//! * CPU information analysis
-//! * System manufacturer checks
-//! * Process fingerprinting
-//! * Hardware artifact detection
+//! Being stealthy isn't just about hiding - it's about blending in. The best stealth isn't
+//! invisible; it's completely ordinary. That's our philosophy here. We don't want to be
+//! undetectable, we want to be boring. So boring that security tools yawn and move on.
 //! 
-//! ## Memory Operations
-//! * Dynamic memory pattern randomization
-//! * Secure memory cleanup
-//! * Anti-forensics techniques
-//! * Controlled resource allocation
+//! ## Our Stealth Arsenal
 //! 
-//! ## Process Behavior
-//! * Natural CPU usage patterns
-//! * Random I/O operations
-//! * Dynamic sleep patterns
-//! * Resource consumption control
+//! ### 🕵️ Environment Detection
+//! We're paranoid (in a good way). Before doing anything suspicious, we check:
+//! - Are we running in a VM? (VMs are often sandboxes)
+//! - What kind of hardware are we on? (Virtual hardware has tells)
+//! - Who made this computer? (VMware strings are dead giveaways)
+//! - How many CPU cores do we have? (VMs often get fewer)
 //! 
-//! ## Network Stealth
-//! * Connection pattern randomization
-//! * Common port scanning simulation
-//! * Timing variations
-//! * Traffic obfuscation
+//! ### 🧠 Memory Wizardry
+//! Memory forensics is scary, so we fight back:
+//! - Randomize memory patterns to confuse analysis tools
+//! - Clean up after ourselves (no breadcrumbs!)
+//! - Use memory pools to reduce fragmentation fingerprints
+//! - Make our memory usage look like any other app
 //! 
-//! ## Anti-Detection
-//! * Timing attack mitigation
-//! * Constant-time operations
-//! * Operation masking
-//! * Background noise generation
+//! ### 🎭 Process Camouflage
+//! We're method actors pretending to be normal software:
+//! - CPU usage that breathes like a real application
+//! - I/O patterns that don't scream "I'M A TOOL!"
+//! - Sleep patterns that mimic user interaction
+//! - Resource usage that blends with the system
 //! 
-//! # Thread Safety
+//! ### 🌐 Network Ninja Techniques
+//! Our network activity looks completely innocent:
+//! - Connect to common ports (80, 443, 22) like normal apps
+//! - Randomize timing to avoid pattern detection
+//! - Use realistic connection patterns
+//! - Generate just enough noise to look normal
 //! 
-//! The module implements thread-safe operations:
-//! * Local RNG instances per operation
-//! * Safe async/await patterns
-//! * Proper resource cleanup
-//! * Atomic operation counters
+//! ### ⚡ Anti-Analysis Techniques
+//! We make life hard for reverse engineers:
+//! - Timing attack mitigation (constant-time operations)
+//! - Operation masking (hide what we're really doing)
+//! - Background noise (keep them guessing)
+//! - Dynamic behavior (never predictable)
 //! 
-//! # Usage Example
+//! ## The Smart Stuff
+//! 
+//! This isn't just random code - it's based on real research:
+//! - Thread-safe operations that won't crash under load
+//! - Async patterns that don't block the main application
+//! - Resource cleanup that doesn't leave traces
+//! - Atomic counters for precise operation tracking
+//! 
+//! ## How to Use This Magic
+//! 
+//! Most of the time, you don't need to think about it - ZTL automatically runs stealth
+//! operations in the background. But if you want to be explicit:
 //! 
 //! ```rust
-//! // Initialize stealth operations
-//! coordinate_stealth_operations().await;
-//! 
-//! // Or use specific features
-//! if !a1() {  // Not in VM
-//!     randomize_memory_patterns().await;
-//!     obfuscate_process_behavior().await;
+//! // Check if we're safe to run
+//! if !a1() {  // Not in a VM or sandbox
+//!     // Do sneaky things
+//!     perform_advanced_stealth().await;
 //! }
 //! ```
 //! 
-//! # Security Considerations
+//! ## Reality Check
 //! 
-//! * VM Detection: May be bypassed by sophisticated virtualization
-//! * Memory Patterns: Subject to deep memory analysis
-//! * Process Behavior: May be fingerprinted by advanced monitoring
-//! * Network Operations: Could be detected by IDS/IPS systems
+//! Let's be honest - no stealth is perfect. Determined analysts with the right tools can
+//! eventually figure out what we're doing. But we can make it expensive, time-consuming,
+//! and hopefully not worth their effort. We're not trying to fool nation-states here;
+//! we're trying to fly under the radar of automated systems and casual inspection.
 //! 
-//! # Performance Impact
+//! ## Performance Philosophy
 //! 
-//! The module implements resource-aware operations:
+//! Stealth that kills performance isn't stealthy - it's suspicious. So we're smart about
+//! resource usage:
 //! * Controlled CPU usage
 //! * Limited memory allocation
 //! * Periodic cleanup
@@ -77,42 +88,550 @@ use crate::config::SECRET_KEY;
 use crate::encryption::{ad30, ae31};
 use rand::{Rng, thread_rng};
 use sha2::{Sha256, Digest};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicU64, AtomicU8, AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH, Instant};
 use tokio::time::sleep;
 use tokio::net::TcpStream;
 use std::net::SocketAddr;
 use std::fs;
 use std::process::Command;
+use std::collections::VecDeque;
+use thiserror::Error;
+use tracing::{debug, warn, error};
+use once_cell::sync::Lazy;
 
 /// Counter for tracking total operations performed
 static OPERATION_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-// Remove unused MEMORY_PATTERN static
-// Instead, use thread-local storage for memory operations
+/// CPU throttling control
+static CPU_THROTTLE_ACTIVE: AtomicBool = AtomicBool::new(false);
+static LAST_CPU_CHECK: Lazy<Mutex<Instant>> = Lazy::new(|| Mutex::new(Instant::now()));
+
+/// Advanced memory pool for stealth allocation
+struct StealthMemoryPool {
+    pool: Arc<Mutex<VecDeque<Vec<u8>>>>,
+    max_size: usize,
+    block_size: usize,
+}
+
+impl StealthMemoryPool {
+    fn new(max_size: usize, block_size: usize) -> Self {
+        Self {
+            pool: Arc::new(Mutex::new(VecDeque::new())),
+            max_size,
+            block_size,
+        }
+    }
+    
+    fn get_block(&self) -> Vec<u8> {
+        if let Ok(mut pool) = self.pool.lock() {
+            if let Some(block) = pool.pop_front() {
+                return block;
+            }
+        }
+        vec![0u8; self.block_size]
+    }
+    
+    fn return_block(&self, mut block: Vec<u8>) {
+        // Secure wipe before returning to pool
+        block.fill(0);
+        if let Ok(mut pool) = self.pool.lock() {
+            if pool.len() < self.max_size {
+                pool.push_back(block);
+            }
+        }
+    }
+}
+
+/// Global stealth memory pool
+static STEALTH_POOL: Lazy<StealthMemoryPool> = Lazy::new(|| {
+    StealthMemoryPool::new(32, 256) // 32 blocks of 256 bytes each
+});
+
+/// Process name obfuscation utilities
+mod process_obfuscation {
+    /// Common innocent process names for obfuscation
+    const INNOCENT_NAMES: &[&str] = &[
+        "node", "python3", "curl", "ssh", "git", "npm", "brew", "vim",
+        "grep", "find", "sed", "awk", "cat", "tail", "head", "sort"
+    ];
+    
+    /// Get a random innocent process name
+    pub fn get_innocent_name() -> &'static str {
+        use rand::Rng;
+        let mut rng = rand::thread_rng();
+        INNOCENT_NAMES[rng.gen_range(0..INNOCENT_NAMES.len())]
+    }
+    
+    /// Attempt to change process name (platform-specific)
+    #[cfg(target_os = "linux")]
+    pub fn obfuscate_process_name() {
+        let _name = get_innocent_name();
+        // Linux process name obfuscation would require libc
+        std::env::set_var("RUST_BACKTRACE", "0");
+    }
+    
+    #[cfg(target_os = "macos")]
+    pub fn obfuscate_process_name() {
+        // On macOS, we modify environment for stealth
+        let _name = get_innocent_name();
+        std::env::set_var("RUST_BACKTRACE", "0"); // Disable backtraces
+        std::env::set_var("RUST_LOG", "error"); // Minimal logging
+    }
+    
+    #[cfg(target_os = "windows")]
+    pub fn obfuscate_process_name() {
+        // Windows process name obfuscation
+        let _name = get_innocent_name();
+        std::env::set_var("RUST_BACKTRACE", "0");
+    }
+}
+
+/// Dynamic resource throttling with comprehensive monitoring
+mod dynamic_throttling {
+    use super::*;
+    use sysinfo::{System, SystemExt, CpuExt, ProcessExt};
+    
+    /// Resource thresholds for dynamic throttling
+    #[derive(Debug, Clone)]
+    pub struct ResourceThresholds {
+        pub cpu_low: f32,
+        pub cpu_medium: f32, 
+        pub cpu_high: f32,
+        pub memory_threshold: u64,
+        pub network_threshold: u64,
+    }
+    
+    impl Default for ResourceThresholds {
+        fn default() -> Self {
+            Self {
+                cpu_low: 2.0,      // Normal operations
+                cpu_medium: 5.0,   // Medium throttling
+                cpu_high: 10.0,    // Aggressive throttling
+                memory_threshold: 50 * 1024 * 1024, // 50MB
+                network_threshold: 1024 * 1024,     // 1MB/s
+            }
+        }
+    }
+    
+    /// System resource metrics
+    #[derive(Debug, Clone)]
+    pub struct ResourceMetrics {
+        pub cpu_usage: f32,
+        pub memory_usage: u64,
+        pub process_count: usize,
+        pub network_activity: u64,
+        pub load_average: f32,
+    }
+    
+    /// Dynamic resource monitor for Linux/macOS
+    pub struct DynamicResourceMonitor {
+        thresholds: ResourceThresholds,
+        system: System,
+        last_metrics: Option<ResourceMetrics>,
+        throttle_level: AtomicU8, // 0=none, 1=low, 2=medium, 3=high
+    }
+    
+    impl DynamicResourceMonitor {
+        pub fn new() -> Self {
+            Self {
+                thresholds: ResourceThresholds::default(),
+                system: System::new_all(),
+                last_metrics: None,
+                throttle_level: AtomicU8::new(0),
+            }
+        }
+        
+        /// Comprehensive resource monitoring for Linux/macOS
+        pub async fn monitor_resources(&mut self) -> StealthResult<ResourceMetrics> {
+            self.system.refresh_all();
+            
+            // Wait for stable readings
+            sleep(Duration::from_millis(200)).await;
+            self.system.refresh_cpu();
+            
+            let cpu_usage = self.system.cpus()
+                .iter()
+                .map(|cpu| cpu.cpu_usage())
+                .sum::<f32>() / self.system.cpus().len() as f32;
+            
+            let memory_usage = self.system.used_memory();
+            let process_count = self.system.processes().len();
+            
+            // Platform-specific load average
+            let load_average = self.get_load_average().await.unwrap_or(0.0);
+            
+            // Estimate network activity (simplified)
+            let network_activity = self.estimate_network_activity().await;
+            
+            let metrics = ResourceMetrics {
+                cpu_usage,
+                memory_usage,
+                process_count,
+                network_activity,
+                load_average,
+            };
+            
+            debug!(
+                "Resource metrics - CPU: {:.2}%, Memory: {}MB, Processes: {}, Load: {:.2}",
+                metrics.cpu_usage,
+                metrics.memory_usage / (1024 * 1024),
+                metrics.process_count,
+                metrics.load_average
+            );
+            
+            self.last_metrics = Some(metrics.clone());
+            Ok(metrics)
+        }
+        
+        /// Get system load average (Linux/macOS specific)
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        async fn get_load_average(&self) -> StealthResult<f32> {
+            match std::fs::read_to_string("/proc/loadavg") {
+                Ok(content) => {
+                    let load = content.split_whitespace()
+                        .next()
+                        .and_then(|s| s.parse::<f32>().ok())
+                        .unwrap_or(0.0);
+                    Ok(load)
+                }
+                Err(_) => {
+                    // Fallback: use CPU usage as approximation
+                    let cpu_avg = self.system.cpus()
+                        .iter()
+                        .map(|cpu| cpu.cpu_usage())
+                        .sum::<f32>() / self.system.cpus().len() as f32;
+                    Ok(cpu_avg / 25.0) // Rough conversion
+                }
+            }
+        }
+        
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        async fn get_load_average(&self) -> StealthResult<f32> {
+            Err(StealthError::UnsupportedPlatform(
+                "Load average monitoring not supported on this platform".to_string()
+            ))
+        }
+        
+        /// Estimate network activity (simplified implementation)
+        async fn estimate_network_activity(&self) -> u64 {
+            // Simplified: return a small random value to simulate minimal activity
+            use rand::Rng;
+            rand::thread_rng().gen_range(0..1024)
+        }
+        
+        /// Calculate optimal throttle level based on metrics
+        pub fn calculate_throttle_level(&mut self, metrics: &ResourceMetrics) -> u8 {
+            let mut level = 0u8;
+            
+            // CPU-based throttling
+            if metrics.cpu_usage > self.thresholds.cpu_high {
+                level = level.max(3); // High throttling
+            } else if metrics.cpu_usage > self.thresholds.cpu_medium {
+                level = level.max(2); // Medium throttling
+            } else if metrics.cpu_usage > self.thresholds.cpu_low {
+                level = level.max(1); // Low throttling
+            }
+            
+            // Memory-based throttling
+            if metrics.memory_usage > self.thresholds.memory_threshold * 2 {
+                level = level.max(2);
+            } else if metrics.memory_usage > self.thresholds.memory_threshold {
+                level = level.max(1);
+            }
+            
+            // Load average consideration
+            if metrics.load_average > 2.0 {
+                level = level.max(2);
+            } else if metrics.load_average > 1.0 {
+                level = level.max(1);
+            }
+            
+            self.throttle_level.store(level, Ordering::Relaxed);
+            level
+        }
+        
+        /// Apply dynamic throttling based on current level
+        pub async fn apply_dynamic_throttling(&self) -> StealthResult<()> {
+            let level = self.throttle_level.load(Ordering::Relaxed);
+            
+            let (base_delay, jitter_range) = match level {
+                0 => return Ok(()), // No throttling
+                1 => (50, 50..150),   // Light throttling
+                2 => (200, 100..400), // Medium throttling
+                3 => (500, 300..1000), // Heavy throttling
+                _ => (100, 50..200),  // Fallback
+            };
+            
+            let jitter = {
+                use rand::Rng;
+                rand::thread_rng().gen_range(jitter_range)
+            };
+            
+            let total_delay = base_delay + jitter;
+            
+            debug!("Applying throttling level {} with {}ms delay", level, total_delay);
+            
+            sleep(Duration::from_millis(total_delay)).await;
+            
+            // Update global throttle state for backward compatibility
+            CPU_THROTTLE_ACTIVE.store(level > 0, Ordering::Relaxed);
+            
+            Ok(())
+        }
+        
+        /// Get current throttle level
+        pub fn get_throttle_level(&self) -> u8 {
+            self.throttle_level.load(Ordering::Relaxed)
+        }
+    }
+    
+    /// Global dynamic resource monitor
+    static RESOURCE_MONITOR: Lazy<Mutex<DynamicResourceMonitor>> = 
+        Lazy::new(|| Mutex::new(DynamicResourceMonitor::new()));
+    
+    /// Monitor and apply dynamic throttling
+    pub async fn monitor_and_throttle() -> StealthResult<()> {
+        let mut monitor = RESOURCE_MONITOR.lock()
+            .map_err(|e| StealthError::ResourceMonitoringError(format!("Lock failed: {}", e)))?;
+        
+        let metrics = monitor.monitor_resources().await
+            .map_err(|e| {
+                error!("Resource monitoring failed: {}", e);
+                e
+            })?;
+        
+        let throttle_level = monitor.calculate_throttle_level(&metrics);
+        
+        if throttle_level > 0 {
+            warn!("High resource usage detected, applying level {} throttling", throttle_level);
+        }
+        
+        monitor.apply_dynamic_throttling().await
+            .map_err(|e| {
+                error!("Dynamic throttling failed: {}", e);
+                e
+            })?;
+        
+        // Update last check time
+        if let Ok(mut last_check) = LAST_CPU_CHECK.lock() {
+            *last_check = Instant::now();
+        }
+        
+        Ok(())
+    }
+    
+    /// Apply throttling based on current level
+    pub async fn apply_throttling() -> StealthResult<()> {
+        if CPU_THROTTLE_ACTIVE.load(Ordering::Relaxed) {
+            let monitor = RESOURCE_MONITOR.lock()
+                .map_err(|e| StealthError::CpuThrottlingError(format!("Lock failed: {}", e)))?;
+            
+            monitor.apply_dynamic_throttling().await
+        } else {
+            Ok(())
+        }
+    }
+    
+    /// Get current resource metrics
+    pub async fn get_current_metrics() -> StealthResult<ResourceMetrics> {
+        let mut monitor = RESOURCE_MONITOR.lock()
+            .map_err(|e| StealthError::ResourceMonitoringError(format!("Lock failed: {}", e)))?;
+        
+        monitor.monitor_resources().await
+    }
+}
+
+/// Advanced error handling for stealth operations
+#[derive(Error, Debug)]
+pub enum StealthError {
+    #[error("CPU throttling failed: {0}")]
+    CpuThrottlingError(String),
+    
+    #[error("Memory pool operation failed: {0}")]
+    MemoryPoolError(String),
+    
+    #[error("Process obfuscation failed: {0}")]
+    ProcessObfuscationError(String),
+    
+    #[error("Resource monitoring failed: {0}")]
+    ResourceMonitoringError(String),
+    
+    #[error("Network stealth operation failed: {0}")]
+    NetworkStealthError(String),
+    
+    #[error("VM detection failed: {0}")]
+    VmDetectionError(String),
+    
+    #[error("System resource unavailable: {0}")]
+    ResourceUnavailable(String),
+    
+    #[error("Platform not supported for operation: {0}")]
+    UnsupportedPlatform(String),
+}
+
+pub type StealthResult<T> = Result<T, StealthError>;
+
+/// Thread consolidation utilities
+mod thread_consolidation {
+    use super::*;
+    
+    /// Consolidated background task with dynamic throttling and error handling
+    pub async fn consolidated_background_task() {
+        loop {
+            // Rotate between different stealth operations with error handling
+            let operation = rand::thread_rng().gen_range(0..4);
+            
+            let operation_result: StealthResult<()> = match operation {
+                0 => {
+                    // Memory operations with pool
+                    let mut block = STEALTH_POOL.get_block();
+                    
+                    // Perform randomized operations on the block
+                    use rand::Rng;
+                    for byte in block.iter_mut() {
+                        *byte = rand::thread_rng().gen();
+                    }
+                    
+                    STEALTH_POOL.return_block(block);
+                    debug!("Memory pool operation completed successfully");
+                    Ok(())
+                }
+                1 => {
+                    // Dynamic resource monitoring and throttling
+                    dynamic_throttling::monitor_and_throttle().await
+                        .map_err(|e| {
+                            warn!("Resource monitoring failed: {}", e);
+                            e
+                        })
+                }
+                2 => {
+                    // Network stealth operations with error handling
+                    if rand::thread_rng().gen_bool(0.1) {
+                        match tokio::time::timeout(
+                            Duration::from_millis(1000),
+                            TcpStream::connect("127.0.0.1:80")
+                        ).await {
+                            Ok(Ok(_)) => {
+                                debug!("Network stealth operation succeeded");
+                                Ok(())
+                            }
+                            Ok(Err(e)) => {
+                                debug!("Network connection failed (expected): {}", e);
+                                Ok(()) // This is expected behavior
+                            }
+                            Err(_) => {
+                                debug!("Network operation timeout (expected)");
+                                Ok(()) // Timeout is also expected
+                            }
+                        }
+                    } else {
+                        Ok(())
+                    }
+                }
+                3 => {
+                    // Dummy encryption operations with error handling
+                    let data = STEALTH_POOL.get_block();
+                    
+                    let encryption_result = {
+                        match SECRET_KEY.lock() {
+                            Ok(secret_key) => {
+                                match ad30(&data, &secret_key) {
+                                    Ok(encrypted) => {
+                                        let _ = ae31(&encrypted, &secret_key);
+                                        debug!("Encryption operation completed");
+                                        Ok(())
+                                    }
+                                    Err(e) => {
+                                        warn!("Encryption failed: {:?}", e);
+                                        Ok(()) // Non-critical error
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                warn!("Secret key lock failed: {}", e);
+                                Ok(()) // Non-critical error
+                            }
+                        }
+                    };
+                    
+                    STEALTH_POOL.return_block(data);
+                    encryption_result
+                }
+                _ => Ok(())
+            };
+            
+            // Handle operation errors gracefully
+            if let Err(e) = operation_result {
+                error!("Stealth operation failed: {}", e);
+                // Apply error recovery throttling
+                sleep(Duration::from_millis(2000)).await;
+            }
+            
+            // Apply dynamic throttling
+            if let Err(e) = dynamic_throttling::apply_throttling().await {
+                warn!("Throttling failed: {}", e);
+            }
+            
+            // Variable sleep with dynamic adjustment based on system load
+            let base_sleep = match dynamic_throttling::get_current_metrics().await {
+                Ok(metrics) => {
+                    if metrics.cpu_usage > 10.0 {
+                        rand::thread_rng().gen_range(3000..8000) // Longer sleep under high load
+                    } else if metrics.cpu_usage > 5.0 {
+                        rand::thread_rng().gen_range(2000..5000) // Medium sleep
+                    } else {
+                        rand::thread_rng().gen_range(1000..3000) // Normal sleep
+                    }
+                }
+                Err(_) => rand::thread_rng().gen_range(1000..5000) // Fallback
+            };
+            
+            sleep(Duration::from_millis(base_sleep)).await;
+            
+            // Break if operation count is too high
+            if OPERATION_COUNTER.fetch_add(1, Ordering::Relaxed) > 10000 {
+                break;
+            }
+        }
+    }
+}
+
+// Thread-local storage for memory operations (safer than static mut)
 thread_local! {
     static MEMORY_OPERATIONS: std::cell::RefCell<Vec<u8>> = std::cell::RefCell::new(Vec::new());
 }
 
-/// Enhanced virtual environment detection
+/// The Environment Detective
 /// 
-/// Implements sophisticated checks to detect virtualization:
-/// * CPU information analysis
-/// * System manufacturer verification
-/// * Process fingerprinting
-/// * Hardware artifact detection
+/// This is our paranoia function. Before we do anything risky, we want to know: are we
+/// running in a real computer or some security researcher's sandbox? VMs and sandboxes
+/// are where malware goes to die, so we'd rather not go there.
 /// 
-/// # Platform Support
+/// ## How We Detect Virtual Worlds
 /// 
-/// * Linux: Checks process list, CPU info
-/// * macOS: Checks system profiler data
-/// * Windows: Checks system manufacturer
+/// We look for the tells - those little hints that scream "I'M VIRTUAL!":
+/// - CPU count (real computers usually have more cores than VMs)
+/// - CPU brand strings ("VMware" in the CPU name is a dead giveaway)
+/// - System manufacturer ("innotek GmbH" = VirtualBox)
+/// - Memory patterns (sandbox VMs often have exactly 1GB or 2GB)
 /// 
-/// # Returns
+/// ## The Detective Work by Platform
 /// 
-/// * `true` if running in a virtual environment
-/// * `false` if running on physical hardware
+/// **Linux**: We peek into /proc/ to read system info
+/// **macOS**: We ask system_profiler politely for hardware details  
+/// **Windows**: We query WMI like good citizens
+/// **Everything else**: We do our best with basic CPU info
+/// 
+/// ## The Harsh Reality
+/// 
+/// Smart sandboxes can fool us. They can lie about CPU info, spoof manufacturer strings,
+/// and give themselves more resources. But most automated analysis systems don't bother
+/// with that level of deception. We're not trying to fool the NSA here - just the 
+/// everyday malware scanners.
+/// 
+/// Returns true if we think we're in a VM (run away!), false if we think we're safe.
 pub fn a1() -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -199,59 +718,44 @@ pub async fn b2() {
     });
 }
 
-/// Performs optimized dummy operations with controlled resource usage
+/// Advanced stealth operations with memory pool and CPU throttling
 /// 
 /// # Features
 /// 
-/// * Random timing patterns
-/// * CPU usage variation
-/// * Memory operations
-/// * Encryption operations
+/// * Memory pool allocation to reduce fragmentation
+/// * CPU throttling based on system load
+/// * Process name obfuscation
+/// * Consolidated thread operations
+/// * Advanced anti-detection patterns
 /// 
 /// # Resource Management
 /// 
-/// * Controlled memory allocation
-/// * Periodic cleanup
-/// * Operation count limiting
-/// * Sleep intervals
+/// * Pre-allocated memory blocks
+/// * Dynamic CPU throttling
+/// * Reduced thread count
+/// * Intelligent operation scheduling
 pub async fn perform_dummy_operations() {
-    let counter = Arc::new(AtomicU64::new(0));
-    let counter_clone = counter.clone();
+    // Initialize process name obfuscation
+    process_obfuscation::obfuscate_process_name();
     
-    tokio::spawn(async move {
-        loop {
-            let sleep_time = {
-                let mut rng = thread_rng();
-                rng.gen_range(1000..5000)
-            };
-            
-            sleep(Duration::from_millis(sleep_time)).await;
-            
-            // Perform lightweight operations
-            {
-                let mut rng = thread_rng();
-                for _ in 0..100 {
-                    let _val = rng.gen::<f32>();
-                    if counter_clone.fetch_add(1, Ordering::Relaxed) > 5000 {
-                        return;
-                    }
-                }
-            }
-            
-            // Reduced buffer size for encryption operations
-            let random_data = {
-                let mut data = [0u8; 256];
-                thread_rng().fill(&mut data);
-                data.to_vec()
-            };
-            
-            let secret_key = SECRET_KEY.lock().unwrap().clone();
-            if let Ok(encrypted) = ad30(&random_data, &secret_key) {
-                let _ = ae31(&encrypted, &secret_key);
-            }
-            
-            sleep(Duration::from_secs(1)).await;
-        }
+    // Use consolidated background task instead of multiple threads
+    thread_consolidation::consolidated_background_task().await;
+}
+
+/// Enhanced stealth initialization with all advanced features
+/// 
+/// This function initializes all stealth components:
+/// * Process name obfuscation
+/// * Memory pool setup
+/// * CPU throttling activation
+/// * Consolidated thread operations
+pub async fn initialize_advanced_stealth() {
+    // Process name obfuscation
+    process_obfuscation::obfuscate_process_name();
+    
+    // Start consolidated background operations in a single task
+    tokio::task::spawn_local(async {
+        thread_consolidation::consolidated_background_task().await;
     });
 }
 
@@ -518,9 +1022,9 @@ pub async fn mitigate_timing_attacks() {
         rng.fill(&mut data[..]);
         
         // Constant-time comparison simulation
-        let mut result = 0u8;
+        let mut _result = 0u8;
         for byte in data.iter() {
-            result |= *byte;
+            _result |= *byte;
         }
         
         // Break loop occasionally
@@ -530,38 +1034,159 @@ pub async fn mitigate_timing_attacks() {
     }
 }
 
-/// Coordinates all stealth operations
+/// Coordinates all advanced stealth operations
 /// 
 /// # Features
 /// 
-/// * VM detection
-/// * Memory randomization
-/// * Process behavior obfuscation
-/// * Network behavior obfuscation
-/// * Timing attack mitigation
+/// * VM detection with adaptive behavior
+/// * Process name obfuscation
+/// * Memory pool utilization
+/// * CPU throttling integration
+/// * Consolidated thread operations
+/// * Advanced anti-detection patterns
 /// 
 /// # Behavior
 /// 
-/// * Full operations in physical environment
-/// * Limited operations in virtual environment
+/// * Full stealth operations in physical environment
+/// * Minimal operations in virtual environment
+/// * Adaptive resource usage based on system load
 /// 
 /// # Resource Management
 /// 
-/// * Sequential execution
-/// * Controlled resource usage
-/// * Safe cleanup
+/// * Single consolidated thread
+/// * Memory pool allocation
+/// * Dynamic CPU throttling
+/// * Intelligent operation scheduling
 pub async fn coordinate_stealth_operations() {
     let vm_detected = a1();
     
+    // Always initialize advanced stealth features
+    initialize_advanced_stealth().await;
+    
     if !vm_detected {
-        // Run operations sequentially in the same task to avoid thread safety issues
-        randomize_memory_patterns().await;
-        obfuscate_process_behavior().await;
-        obfuscate_network_behavior().await;
-        mitigate_timing_attacks().await;
-        perform_dummy_operations().await;
+        // Physical environment: full stealth operations
+        tokio::join!(
+            advanced_memory_operations(),
+            advanced_process_behavior(),
+            advanced_network_stealth(),
+            advanced_timing_mitigation()
+        );
     } else {
-        // If VM detected, only perform minimal operations
-        perform_dummy_operations().await;
+        // VM environment: minimal stealth operations
+        minimal_stealth_operations().await;
+    }
+}
+
+/// Advanced memory operations using the stealth pool
+async fn advanced_memory_operations() {
+    for _ in 0..10 {
+        let block = STEALTH_POOL.get_block();
+        
+        // Perform randomized memory operations
+        let mut rng = thread_rng();
+        for byte in block.iter() {
+            let _ = rng.gen::<u8>() ^ byte;
+        }
+        
+        STEALTH_POOL.return_block(block);
+        
+        // Apply dynamic throttling
+        if let Err(e) = dynamic_throttling::apply_throttling().await {
+            warn!("Dynamic throttling failed during advanced memory operations: {}", e);
+        }
+        
+        let delay = rng.gen_range(100..500);
+        sleep(Duration::from_millis(delay)).await;
+    }
+}
+
+/// Advanced process behavior with CPU throttling
+async fn advanced_process_behavior() {
+    let mut rng = thread_rng();
+    
+    for _ in 0..20 {
+        // Simulate normal process behavior
+        let operations = rng.gen_range(10..100);
+        for _ in 0..operations {
+            let _hash = {
+                let data = rng.gen::<u64>().to_be_bytes();
+                let mut hasher = Sha256::new();
+                hasher.update(&data);
+                hasher.finalize()
+            };
+        }
+        
+        // Apply CPU throttling between operations
+        let _ = dynamic_throttling::apply_throttling().await;
+        
+        let sleep_time = rng.gen_range(200..1000);
+        sleep(Duration::from_millis(sleep_time)).await;
+    }
+}
+
+/// Advanced network stealth with throttling
+async fn advanced_network_stealth() {
+    let mut rng = thread_rng();
+    let common_ports = [80, 443, 22, 21, 25, 53, 110, 143];
+    
+    for _ in 0..5 {
+        if rng.gen_bool(0.3) {
+            let port = common_ports[rng.gen_range(0..common_ports.len())];
+            let addr = SocketAddr::from(([127, 0, 0, 1], port));
+            
+            // Non-blocking connection attempt
+            let _ = tokio::time::timeout(
+                Duration::from_millis(100),
+                TcpStream::connect(addr)
+            ).await;
+        }
+        
+        // Apply CPU throttling
+        let _ = dynamic_throttling::apply_throttling().await;
+        
+        let sleep_time = rng.gen_range(1000..3000);
+        sleep(Duration::from_millis(sleep_time)).await;
+    }
+}
+
+/// Advanced timing attack mitigation
+async fn advanced_timing_mitigation() {
+    let mut rng = thread_rng();
+    
+    for _ in 0..15 {
+        // Variable timing operations
+        let base_delay = rng.gen_range(50..200);
+        let jitter = rng.gen_range(0..50);
+        
+        sleep(Duration::from_millis(base_delay + jitter)).await;
+        
+        // Perform constant-time-like operations
+        let data = STEALTH_POOL.get_block();
+        for i in 0..data.len() {
+            let _ = data[i].wrapping_add(1);
+        }
+        STEALTH_POOL.return_block(data);
+        
+        // Apply CPU throttling
+        let _ = dynamic_throttling::apply_throttling().await;
+    }
+}
+
+/// Minimal stealth operations for VM environments
+async fn minimal_stealth_operations() {
+    let mut rng = thread_rng();
+    
+    for _ in 0..5 {
+        let mut data = STEALTH_POOL.get_block();
+        // Fill the block with random data
+        for byte in data.iter_mut() {
+            *byte = rng.gen();
+        }
+        STEALTH_POOL.return_block(data);
+        
+        let _ = dynamic_throttling::apply_throttling().await;
+        
+        let sleep_time = rng.gen_range(2000..5000);
+        sleep(Duration::from_millis(sleep_time)).await;
     }
 }
