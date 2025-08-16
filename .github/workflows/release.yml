@@ -146,8 +146,18 @@ jobs:
           path: dist/*
 
   windows-build:
-    name: Windows x86_64
+    name: Windows ${{ matrix.arch }}
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-pc-windows-msvc
+            arch: x86_64
+          - target: aarch64-pc-windows-msvc
+            arch: aarch64
+          - target: i686-pc-windows-msvc
+            arch: x86
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -156,20 +166,20 @@ jobs:
         uses: actions-rs/toolchain@v1
         with:
           toolchain: stable
-          target: x86_64-pc-windows-msvc
+          target: ${{ matrix.target }}
           override: true
 
       - name: Build
-        run: cargo build --release --target x86_64-pc-windows-msvc
+        run: cargo build --release --target ${{ matrix.target }}
 
       - name: Package
         shell: pwsh
         run: |
-          $BinDir = "target/x86_64-pc-windows-msvc/release"
+          $BinDir = "target/${{ matrix.target }}/release"
           $OutDir = "dist"
           New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
           $BinName = "${{ env.APP_NAME }}.exe"
-          $ArchiveName = "${{ env.APP_NAME }}-windows-x86_64.zip"
+          $ArchiveName = "${{ env.APP_NAME }}-windows-${{ matrix.arch }}.zip"
           Compress-Archive -Path "$BinDir/$BinName" -DestinationPath "$OutDir/$ArchiveName" -Force
           $hash = Get-FileHash "$OutDir/$ArchiveName" -Algorithm SHA256
           "$($hash.Hash)  $ArchiveName" | Out-File -FilePath "$OutDir/$ArchiveName.sha256" -Encoding ascii
@@ -177,7 +187,7 @@ jobs:
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.APP_NAME }}-windows-x86_64
+          name: ${{ env.APP_NAME }}-windows-${{ matrix.arch }}
           path: dist/*
 
   release:
