@@ -50,50 +50,76 @@ jobs:
           security unlock-keychain -p "$KEYCHAIN_PWD" "$KEYCHAIN_PATH"
           security set-keychain-settings -t 3600 -l "$KEYCHAIN_PATH"
           
-          # Create certificate directly in keychain using security command
-          echo "Generating self-signed certificate..."
-          security create-keypair -a RSA -s 2048 -f CSSM_ALGID_SHA256WithRSA -k "$KEYCHAIN_PATH" "$CERT_NAME"
+          # Create self-signed certificate using OpenSSL (reliable method)
+          echo "Generating self-signed certificate with OpenSSL..."
           
-          # Create certificate request
-          cat > cert_info.txt << EOF
-          Country Name (2 letter code) []:US
-          State or Province Name (full name) []:California
-          Locality Name (eg, city) []:San Francisco
-          Organization Name (eg, company) []:ZTL Development
-          Organizational Unit Name (eg, section) []:Development Team
-          Common Name (eg, fully qualified host name) []:$CERT_NAME
-          Email Address []:
+          # Create certificate configuration
+          cat > cert.conf << EOF
+          [req]
+          distinguished_name = req_distinguished_name
+          x509_extensions = v3_req
+          prompt = no
+          
+          [req_distinguished_name]
+          C = US
+          ST = California
+          L = San Francisco
+          O = ZTL Development
+          OU = Development Team
+          CN = $CERT_NAME
+          
+          [v3_req]
+          keyUsage = critical, digitalSignature
+          extendedKeyUsage = codeSigning
+          basicConstraints = CA:false
+          subjectKeyIdentifier = hash
           EOF
           
-          # Alternative approach: Create certificate using openssl and import
-          openssl req -new -x509 -days 365 -nodes -newkey rsa:2048 \
-            -keyout private_key.pem -out certificate.pem \
-            -subj "/C=US/ST=CA/L=San Francisco/O=ZTL Development/OU=Development Team/CN=$CERT_NAME"
+          # Generate private key and certificate
+          openssl genrsa -out private_key.pem 2048
+          openssl req -new -x509 -key private_key.pem -out certificate.pem -days 365 -config cert.conf
           
-          # Create p12 bundle
+          # Create PKCS#12 bundle for import
           openssl pkcs12 -export -out certificate.p12 \
             -inkey private_key.pem -in certificate.pem \
             -name "$CERT_NAME" -passout pass:temp123
           
-          # Import certificate
+          # Import certificate and private key to keychain
           echo "Importing certificate to keychain..."
           security import certificate.p12 -k "$KEYCHAIN_PATH" -P temp123 \
             -A -t cert -f pkcs12
           
-          # Set partition list
+          # Set partition list to allow codesign access
           security set-key-partition-list -S apple-tool:,apple:,codesign: \
             -s -k "$KEYCHAIN_PWD" "$KEYCHAIN_PATH"
           
-          # List available identities for debugging
-          echo "Available signing identities:"
+          # Wait a moment for keychain to update
+          sleep 2
+          
+          # List all identities for debugging
+          echo "All available identities:"
+          security find-identity -v "$KEYCHAIN_PATH"
+          
+          echo "Code signing identities:"
           security find-identity -v -p codesigning "$KEYCHAIN_PATH"
           
-          # Get certificate SHA-1 hash for signing
-          CERT_SHA1=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep "$CERT_NAME" | awk '{print $2}')
-          echo "Certificate SHA1: $CERT_SHA1"
+          # Try different methods to get certificate identity
+          CERT_SHA1=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep "$CERT_NAME" | head -1 | awk '{print $2}')
+          
+          if [ -z "$CERT_SHA1" ]; then
+            # Fallback: get any available code signing identity
+            CERT_SHA1=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | head -1 | awk '{print $2}')
+          fi
+          
+          if [ -z "$CERT_SHA1" ]; then
+            # Last resort: use certificate name directly
+            CERT_SHA1="$CERT_NAME"
+          fi
+          
+          echo "Using certificate identity: $CERT_SHA1"
           
           if [ -n "$CERT_SHA1" ]; then
-            echo "Signing binary with certificate: $CERT_SHA1"
+            echo "Signing binary..."
             /usr/bin/codesign --force --sign "$CERT_SHA1" \
               --keychain "$KEYCHAIN_PATH" \
               --options runtime \
@@ -102,15 +128,18 @@ jobs:
             # Verify signature
             echo "Verifying signature..."
             codesign -dv --verbose=4 target/x86_64-apple-darwin/release/ztl
-            spctl -a -t exec -vv target/x86_64-apple-darwin/release/ztl || true
+            codesign --verify --verbose target/x86_64-apple-darwin/release/ztl
+            
+            # Test with spctl (may fail for self-signed, but that's expected)
+            echo "Testing with spctl (failure expected for self-signed):"
+            spctl -a -t exec -vv target/x86_64-apple-darwin/release/ztl || echo "spctl rejection expected for self-signed certificate"
           else
-            echo "Warning: Could not find certificate for signing"
-            echo "Available identities:"
-            security find-identity -v "$KEYCHAIN_PATH"
+            echo "Error: Could not find any certificate for signing"
+            exit 1
           fi
           
           # Clean up
-          rm -f private_key.pem certificate.pem certificate.p12 cert_info.txt
+          rm -f private_key.pem certificate.pem certificate.p12 cert.conf
           security delete-keychain "$KEYCHAIN_PATH" || true
 
       - name: Package
@@ -162,50 +191,76 @@ jobs:
           security unlock-keychain -p "$KEYCHAIN_PWD" "$KEYCHAIN_PATH"
           security set-keychain-settings -t 3600 -l "$KEYCHAIN_PATH"
           
-          # Create certificate directly in keychain using security command
-          echo "Generating self-signed certificate..."
-          security create-keypair -a RSA -s 2048 -f CSSM_ALGID_SHA256WithRSA -k "$KEYCHAIN_PATH" "$CERT_NAME"
+          # Create self-signed certificate using OpenSSL (reliable method)
+          echo "Generating self-signed certificate with OpenSSL..."
           
-          # Create certificate request
-          cat > cert_info.txt << EOF
-          Country Name (2 letter code) []:US
-          State or Province Name (full name) []:California
-          Locality Name (eg, city) []:San Francisco
-          Organization Name (eg, company) []:ZTL Development
-          Organizational Unit Name (eg, section) []:Development Team
-          Common Name (eg, fully qualified host name) []:$CERT_NAME
-          Email Address []:
+          # Create certificate configuration
+          cat > cert.conf << EOF
+          [req]
+          distinguished_name = req_distinguished_name
+          x509_extensions = v3_req
+          prompt = no
+          
+          [req_distinguished_name]
+          C = US
+          ST = California
+          L = San Francisco
+          O = ZTL Development
+          OU = Development Team
+          CN = $CERT_NAME
+          
+          [v3_req]
+          keyUsage = critical, digitalSignature
+          extendedKeyUsage = codeSigning
+          basicConstraints = CA:false
+          subjectKeyIdentifier = hash
           EOF
           
-          # Alternative approach: Create certificate using openssl and import
-          openssl req -new -x509 -days 365 -nodes -newkey rsa:2048 \
-            -keyout private_key.pem -out certificate.pem \
-            -subj "/C=US/ST=CA/L=San Francisco/O=ZTL Development/OU=Development Team/CN=$CERT_NAME"
+          # Generate private key and certificate
+          openssl genrsa -out private_key.pem 2048
+          openssl req -new -x509 -key private_key.pem -out certificate.pem -days 365 -config cert.conf
           
-          # Create p12 bundle
+          # Create PKCS#12 bundle for import
           openssl pkcs12 -export -out certificate.p12 \
             -inkey private_key.pem -in certificate.pem \
             -name "$CERT_NAME" -passout pass:temp123
           
-          # Import certificate
+          # Import certificate and private key to keychain
           echo "Importing certificate to keychain..."
           security import certificate.p12 -k "$KEYCHAIN_PATH" -P temp123 \
             -A -t cert -f pkcs12
           
-          # Set partition list
+          # Set partition list to allow codesign access
           security set-key-partition-list -S apple-tool:,apple:,codesign: \
             -s -k "$KEYCHAIN_PWD" "$KEYCHAIN_PATH"
           
-          # List available identities for debugging
-          echo "Available signing identities:"
+          # Wait a moment for keychain to update
+          sleep 2
+          
+          # List all identities for debugging
+          echo "All available identities:"
+          security find-identity -v "$KEYCHAIN_PATH"
+          
+          echo "Code signing identities:"
           security find-identity -v -p codesigning "$KEYCHAIN_PATH"
           
-          # Get certificate SHA-1 hash for signing
-          CERT_SHA1=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep "$CERT_NAME" | awk '{print $2}')
-          echo "Certificate SHA1: $CERT_SHA1"
+          # Try different methods to get certificate identity
+          CERT_SHA1=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep "$CERT_NAME" | head -1 | awk '{print $2}')
+          
+          if [ -z "$CERT_SHA1" ]; then
+            # Fallback: get any available code signing identity
+            CERT_SHA1=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | head -1 | awk '{print $2}')
+          fi
+          
+          if [ -z "$CERT_SHA1" ]; then
+            # Last resort: use certificate name directly
+            CERT_SHA1="$CERT_NAME"
+          fi
+          
+          echo "Using certificate identity: $CERT_SHA1"
           
           if [ -n "$CERT_SHA1" ]; then
-            echo "Signing binary with certificate: $CERT_SHA1"
+            echo "Signing binary..."
             /usr/bin/codesign --force --sign "$CERT_SHA1" \
               --keychain "$KEYCHAIN_PATH" \
               --options runtime \
@@ -214,15 +269,18 @@ jobs:
             # Verify signature
             echo "Verifying signature..."
             codesign -dv --verbose=4 target/aarch64-apple-darwin/release/ztl
-            spctl -a -t exec -vv target/aarch64-apple-darwin/release/ztl || true
+            codesign --verify --verbose target/aarch64-apple-darwin/release/ztl
+            
+            # Test with spctl (may fail for self-signed, but that's expected)
+            echo "Testing with spctl (failure expected for self-signed):"
+            spctl -a -t exec -vv target/aarch64-apple-darwin/release/ztl || echo "spctl rejection expected for self-signed certificate"
           else
-            echo "Warning: Could not find certificate for signing"
-            echo "Available identities:"
-            security find-identity -v "$KEYCHAIN_PATH"
+            echo "Error: Could not find any certificate for signing"
+            exit 1
           fi
           
           # Clean up
-          rm -f private_key.pem certificate.pem certificate.p12 cert_info.txt
+          rm -f private_key.pem certificate.pem certificate.p12 cert.conf
           security delete-keychain "$KEYCHAIN_PATH" || true
 
       - name: Package
