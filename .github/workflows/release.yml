@@ -8,14 +8,31 @@ on:
       - master
     tags:
       - 'v*.*.*'
+  pull_request:
+    branches:
+      - main
+      - master
   workflow_dispatch:
+    inputs:
+      release_type:
+        description: 'Release type'
+        required: false
+        default: 'patch'
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
 
 permissions:
   contents: write
+  packages: write
+  id-token: write
 
 env:
   CARGO_TERM_COLOR: always
   APP_NAME: ztl
+  RUST_BACKTRACE: 1
 
 jobs:
   linux-build:
@@ -38,11 +55,16 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install Rust
-        uses: actions-rs/toolchain@v1
+        uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: stable
-          target: ${{ matrix.target }}
-          override: true
+          targets: ${{ matrix.target }}
+          components: clippy, rustfmt
+
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+          cache-on-failure: true
 
       - name: Install cross-compilation dependencies
         if: matrix.use_cross == true
@@ -51,6 +73,14 @@ jobs:
           sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
           # Install cross for reliable cross-compilation
           cargo install cross --git https://github.com/cross-rs/cross
+
+      - name: Run tests
+        if: matrix.use_cross == false
+        run: cargo test --release --target ${{ matrix.target }}
+
+      - name: Run clippy
+        if: matrix.use_cross == false
+        run: cargo clippy --release --target ${{ matrix.target }} -- -D warnings
 
       - name: Build (cargo)
         if: matrix.use_cross == false
@@ -70,6 +100,12 @@ jobs:
           EOF
           cross build --release --target ${{ matrix.target }}
 
+      - name: Strip binary
+        run: |
+          if [ "${{ matrix.use_cross }}" = "false" ]; then
+            strip target/${{ matrix.target }}/release/${APP_NAME}
+          fi
+
       - name: Package
         shell: bash
         run: |
@@ -78,10 +114,22 @@ jobs:
           mkdir -p "$OUT_DIR"
           BIN_NAME=${APP_NAME}
           ARCHIVE_NAME=${APP_NAME}-${{ matrix.os_name }}-${{ matrix.arch }}
+          
+          # Create archive with additional files
+          mkdir -p temp_package
+          cp "$BIN_DIR/$BIN_NAME" temp_package/
+          cp README.md temp_package/ 2>/dev/null || echo "README.md not found"
+          cp LICENSE* temp_package/ 2>/dev/null || echo "LICENSE not found"
+          
           # tar.gz for linux
-          tar -C "$BIN_DIR" -czf "$OUT_DIR/${ARCHIVE_NAME}.tar.gz" "$BIN_NAME"
-          # add checksums
-          (cd "$OUT_DIR" && sha256sum "${ARCHIVE_NAME}.tar.gz" > "${ARCHIVE_NAME}.tar.gz.sha256")
+          tar -C temp_package -czf "$OUT_DIR/${ARCHIVE_NAME}.tar.gz" .
+          rm -rf temp_package
+          
+          # add checksums and file info
+          (cd "$OUT_DIR" && {
+            sha256sum "${ARCHIVE_NAME}.tar.gz" > "${ARCHIVE_NAME}.tar.gz.sha256"
+            ls -la "${ARCHIVE_NAME}.tar.gz" > "${ARCHIVE_NAME}.tar.gz.info"
+          })
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
@@ -97,14 +145,28 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install Rust
-        uses: actions-rs/toolchain@v1
+        uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: stable
-          target: x86_64-apple-darwin
-          override: true
+          targets: x86_64-apple-darwin
+          components: clippy, rustfmt
+
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: x86_64-apple-darwin
+          cache-on-failure: true
+
+      - name: Run tests
+        run: cargo test --release --target x86_64-apple-darwin
+
+      - name: Run clippy
+        run: cargo clippy --release --target x86_64-apple-darwin -- -D warnings
 
       - name: Build
         run: cargo build --release --target x86_64-apple-darwin
+
+      - name: Strip binary
+        run: strip target/x86_64-apple-darwin/release/${APP_NAME}
 
       - name: Package
         shell: bash
@@ -114,9 +176,20 @@ jobs:
           mkdir -p "$OUT_DIR"
           BIN_NAME=${APP_NAME}
           ARCHIVE_NAME=${APP_NAME}-macos-x86_64
+          
+          # Create archive with additional files
+          mkdir -p temp_package
+          cp "$BIN_DIR/$BIN_NAME" temp_package/
+          cp README.md temp_package/ 2>/dev/null || echo "README.md not found"
+          cp LICENSE* temp_package/ 2>/dev/null || echo "LICENSE not found"
+          
           # tar.gz for macOS
-          tar -C "$BIN_DIR" -czf "$OUT_DIR/${ARCHIVE_NAME}.tar.gz" "$BIN_NAME"
+          tar -C temp_package -czf "$OUT_DIR/${ARCHIVE_NAME}.tar.gz" .
+          rm -rf temp_package
+          
+          # add checksums and file info
           shasum -a 256 "$OUT_DIR/${ARCHIVE_NAME}.tar.gz" > "$OUT_DIR/${ARCHIVE_NAME}.tar.gz.sha256"
+          ls -la "$OUT_DIR/${ARCHIVE_NAME}.tar.gz" > "$OUT_DIR/${ARCHIVE_NAME}.tar.gz.info"
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
@@ -132,14 +205,28 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install Rust
-        uses: actions-rs/toolchain@v1
+        uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: stable
-          target: aarch64-apple-darwin
-          override: true
+          targets: aarch64-apple-darwin
+          components: clippy, rustfmt
+
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: aarch64-apple-darwin
+          cache-on-failure: true
+
+      - name: Run tests
+        run: cargo test --release --target aarch64-apple-darwin
+
+      - name: Run clippy
+        run: cargo clippy --release --target aarch64-apple-darwin -- -D warnings
 
       - name: Build
         run: cargo build --release --target aarch64-apple-darwin
+
+      - name: Strip binary
+        run: strip target/aarch64-apple-darwin/release/${APP_NAME}
 
       - name: Package
         shell: bash
@@ -149,8 +236,20 @@ jobs:
           mkdir -p "$OUT_DIR"
           BIN_NAME=${APP_NAME}
           ARCHIVE_NAME=${APP_NAME}-macos-aarch64
-          tar -C "$BIN_DIR" -czf "$OUT_DIR/${ARCHIVE_NAME}.tar.gz" "$BIN_NAME"
+          
+          # Create archive with additional files
+          mkdir -p temp_package
+          cp "$BIN_DIR/$BIN_NAME" temp_package/
+          cp README.md temp_package/ 2>/dev/null || echo "README.md not found"
+          cp LICENSE* temp_package/ 2>/dev/null || echo "LICENSE not found"
+          
+          # tar.gz for macOS
+          tar -C temp_package -czf "$OUT_DIR/${ARCHIVE_NAME}.tar.gz" .
+          rm -rf temp_package
+          
+          # add checksums and file info
           shasum -a 256 "$OUT_DIR/${ARCHIVE_NAME}.tar.gz" > "$OUT_DIR/${ARCHIVE_NAME}.tar.gz.sha256"
+          ls -la "$OUT_DIR/${ARCHIVE_NAME}.tar.gz" > "$OUT_DIR/${ARCHIVE_NAME}.tar.gz.info"
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
@@ -159,24 +258,140 @@ jobs:
           path: dist/*
 
 
+  windows-build:
+    name: Windows ${{ matrix.target }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-pc-windows-msvc
+            arch: x86_64
+            os_name: windows
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+          components: clippy, rustfmt
+
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+          cache-on-failure: true
+
+      - name: Run tests
+        run: cargo test --release --target ${{ matrix.target }}
+
+      - name: Run clippy
+        run: cargo clippy --release --target ${{ matrix.target }} -- -D warnings
+
+      - name: Build
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Package
+        shell: bash
+        run: |
+          BIN_DIR=target/${{ matrix.target }}/release
+          OUT_DIR=dist
+          mkdir -p "$OUT_DIR"
+          BIN_NAME=${APP_NAME}.exe
+          ARCHIVE_NAME=${APP_NAME}-${{ matrix.os_name }}-${{ matrix.arch }}
+          
+          # Create archive with additional files
+          mkdir -p temp_package
+          cp "$BIN_DIR/$BIN_NAME" temp_package/
+          cp README.md temp_package/ 2>/dev/null || echo "README.md not found"
+          cp LICENSE* temp_package/ 2>/dev/null || echo "LICENSE not found"
+          
+          # zip for Windows
+          (cd temp_package && zip -r "../$OUT_DIR/${ARCHIVE_NAME}.zip" .)
+          rm -rf temp_package
+          
+          # add checksums and file info
+          (cd "$OUT_DIR" && {
+            sha256sum "${ARCHIVE_NAME}.zip" > "${ARCHIVE_NAME}.zip.sha256"
+            ls -la "${ARCHIVE_NAME}.zip" > "${ARCHIVE_NAME}.zip.info"
+          })
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APP_NAME }}-${{ matrix.os_name }}-${{ matrix.arch }}
+          path: dist/*
+
   release:
     name: Publish Release
-    needs: [linux-build, macos-build-intel, macos-build-arm]
+    needs: [linux-build, macos-build-intel, macos-build-arm, windows-build]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
           path: dist
 
+      - name: Flatten artifacts
+        run: |
+          find dist -mindepth 2 -type f -exec mv {} dist/ \;
+          find dist -mindepth 1 -type d -empty -delete
+
       - name: List artifacts
-        run: ls -R dist
+        run: ls -la dist/
+
+      - name: Generate release notes
+        id: release_notes
+        run: |
+          if [ -f CHANGELOG.md ]; then
+            # Extract changelog for this version
+            awk '/^## \[/{if(p) exit; if(/\['"${GITHUB_REF#refs/tags/}"'\]/) p=1; next} p' CHANGELOG.md > release_notes.md
+          else
+            # Generate basic release notes from commits
+            echo "## What's Changed" > release_notes.md
+            git log --pretty=format:"* %s" $(git describe --tags --abbrev=0 HEAD~1)..HEAD >> release_notes.md
+          fi
+          echo "release_notes_file=release_notes.md" >> $GITHUB_OUTPUT
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            dist/**
+          files: dist/*
+          body_path: ${{ steps.release_notes.outputs.release_notes_file }}
+          draft: false
+          prerelease: ${{ contains(github.ref, 'alpha') || contains(github.ref, 'beta') || contains(github.ref, 'rc') }}
+          generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  security-scan:
+    name: Security Scan
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run cargo audit
+        run: |
+          cargo install cargo-audit
+          cargo audit
+
+      - name: Run cargo deny
+        run: |
+          cargo install cargo-deny
+          cargo deny check

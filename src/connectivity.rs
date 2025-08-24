@@ -41,13 +41,16 @@ use crate::notification::{NotificationSystem, TelegramNotifier};
 use crate::ngrok::setup_ngrok_tunnel;
 
 /// Default interval between connectivity checks (in seconds)
-const CHECK_INTERVAL: u64 = 30;
+const CHECK_INTERVAL: u64 = 60;
 
 /// Timeout for connectivity tests (in seconds)
-const CONNECTIVITY_TEST_TIMEOUT: u64 = 2;
+const CONNECTIVITY_TEST_TIMEOUT: u64 = 5;
 
 /// Maximum number of reconnection attempts
-const MAX_RETRIES: u32 = 5;
+const MAX_RETRIES: u32 = 3;
+
+/// Number of consecutive failures before considering connection lost
+const FAILURE_THRESHOLD: u32 = 3;
 
 /// Manages network connectivity monitoring and tunnel maintenance
 pub struct ConnectivityMonitor {
@@ -55,6 +58,8 @@ pub struct ConnectivityMonitor {
     client: Client,
     current_url: Option<String>,
     is_monitoring: Arc<AtomicBool>,
+    failure_count: u32,
+    last_successful_check: std::time::Instant,
 }
 
 impl ConnectivityMonitor {
@@ -76,6 +81,8 @@ impl ConnectivityMonitor {
             client,
             current_url: None,
             is_monitoring: Arc::new(AtomicBool::new(true)),
+            failure_count: 0,
+            last_successful_check: std::time::Instant::now(),
         }
     }
 
@@ -107,32 +114,32 @@ impl ConnectivityMonitor {
     /// * `client` - The HTTP client to use
     /// * `url` - The URL to check
     async fn check_endpoint(client: &Client, url: &str) -> bool {
-        match client.get(url).timeout(Duration::from_secs(1)).send().await {
-            Ok(response) => response.status().is_success(),
+        match client.get(url).timeout(Duration::from_secs(3)).send().await {
+            Ok(response) => {
+                let status = response.status();
+                status.is_success() || status.is_redirection()
+            },
             Err(_) => false,
         }
     }
 
-    /// Checks internet connectivity using multiple methods
+    /// Checks internet connectivity using multiple methods with improved reliability
     /// 
-    /// 1. DNS connectivity check
+    /// Uses a more lenient approach to avoid false positives:
+    /// 1. DNS connectivity check (optional)
     /// 2. Multiple endpoint checks in parallel
+    /// 3. Requires multiple failures before declaring connection lost
     /// 
     /// # Returns
     /// 
-    /// Returns true if any connectivity check succeeds
-    async fn check_internet_connection(&self) -> bool {
-        // First try quick DNS check
-        if !Self::check_dns_connectivity().await {
-            return false;
-        }
-
-        // If DNS is available, check multiple endpoints concurrently
+    /// Returns true if connectivity appears to be working
+    async fn check_internet_connection(&mut self) -> bool {
+        // Try multiple reliable endpoints concurrently
         let test_endpoints = vec![
-            "https://1.1.1.1",
-            "https://8.8.8.8",
             "https://www.google.com",
+            "https://1.1.1.1",
             "https://api.github.com",
+            "https://httpbin.org/get",
         ];
 
         let client = &self.client;
@@ -141,9 +148,24 @@ impl ConnectivityMonitor {
             .map(|url| Self::check_endpoint(client, url))
             .collect();
 
-        // Run all checks concurrently and return true if any succeed
+        // Run all checks concurrently
         let results = join_all(checks).await;
-        results.into_iter().any(|result| result)
+        let successful_checks = results.into_iter().filter(|&result| result).count();
+        
+        // Consider connection good if at least 2 out of 4 endpoints respond
+        let is_connected = successful_checks >= 2;
+        
+        if is_connected {
+            self.failure_count = 0;
+            self.last_successful_check = std::time::Instant::now();
+            true
+        } else {
+            self.failure_count += 1;
+            // Only consider truly disconnected after multiple consecutive failures
+            // and if it's been a while since last successful check
+            let time_since_success = self.last_successful_check.elapsed();
+            self.failure_count >= FAILURE_THRESHOLD && time_since_success > Duration::from_secs(120)
+        }
     }
 
     /// Attempts to reconnect the ngrok tunnel with exponential backoff
@@ -205,25 +227,27 @@ impl ConnectivityMonitor {
         }
     }
 
-    /// Starts the connectivity monitoring loop
+    /// Starts the connectivity monitoring loop with improved reliability
     /// 
     /// Continuously monitors internet connectivity and ngrok tunnel status.
-    /// Automatically attempts reconnection when issues are detected.
+    /// Uses conservative approach to avoid false positives and unnecessary reconnections.
     pub async fn start_monitoring(&mut self) {
-        info!("Starting connectivity monitoring...");
+        info!("Starting connectivity monitoring with improved reliability...");
         let mut was_disconnected = false;
         let monitoring = self.is_monitoring.clone();
+        let mut tunnel_check_failures = 0;
 
         while monitoring.load(Ordering::Relaxed) {
             let is_connected = self.check_internet_connection().await;
 
             match (is_connected, was_disconnected) {
                 (true, true) => {
-                    info!("Internet connection restored, attempting to reconnect ngrok...");
+                    info!("Internet connection restored after {} consecutive failures, attempting to reconnect ngrok...", self.failure_count);
                     match self.reconnect_ngrok().await {
                         Ok(new_url) => {
                             self.send_reconnection_notification(&new_url).await;
                             was_disconnected = false;
+                            tunnel_check_failures = 0;
                         }
                         Err(e) => {
                             error!("Failed to reconnect: {}", e);
@@ -231,21 +255,39 @@ impl ConnectivityMonitor {
                     }
                 }
                 (false, false) => {
-                    warn!("Internet connection lost, waiting for restoration...");
-                    was_disconnected = true;
+                    if self.failure_count == FAILURE_THRESHOLD {
+                        warn!("Internet connection lost after {} consecutive failures, waiting for restoration...", FAILURE_THRESHOLD);
+                        was_disconnected = true;
+                    }
                 }
                 (true, false) => {
+                    // Only check tunnel health occasionally to avoid false positives
                     if let Some(url) = &self.current_url {
-                        if let Err(_) = self.client.get(url).send().await {
-                            warn!("Ngrok tunnel appears to be down, attempting to reconnect...");
-                            if let Ok(new_url) = self.reconnect_ngrok().await {
-                                self.send_reconnection_notification(&new_url).await;
+                        // Check tunnel health less frequently and with more tolerance
+                        if tunnel_check_failures == 0 || tunnel_check_failures % 3 == 0 {
+                            match self.client.get(url).timeout(Duration::from_secs(10)).send().await {
+                                Ok(response) if response.status().is_success() => {
+                                    tunnel_check_failures = 0;
+                                }
+                                Ok(_) | Err(_) => {
+                                    tunnel_check_failures += 1;
+                                    if tunnel_check_failures >= 3 {
+                                        warn!("Ngrok tunnel health check failed {} times, attempting to reconnect...", tunnel_check_failures);
+                                        if let Ok(new_url) = self.reconnect_ngrok().await {
+                                            self.send_reconnection_notification(&new_url).await;
+                                            tunnel_check_failures = 0;
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
                 (false, true) => {
-                    warn!("Internet connection still unavailable...");
+                    // Still disconnected, but don't spam logs
+                    if self.failure_count % 5 == 0 {
+                        warn!("Internet connection still unavailable after {} checks...", self.failure_count);
+                    }
                 }
             }
 

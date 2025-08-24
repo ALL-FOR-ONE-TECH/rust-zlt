@@ -166,12 +166,14 @@ async fn main() -> std::io::Result<()> {
                 Ok(msg) => {
                     info!("{}", msg);
                     println!("{}", msg);
-                    // do not exit; continue to start the server
+                    // Exit after installing autostart; do NOT start the app
+                    std::process::exit(0);
                 }
                 Err(e) => {
                     error!("Autostart install failed: {}", e);
                     eprintln!("Autostart install failed: {}", e);
-                    // continue to start the server regardless
+                    // Exit with failure; do NOT start the app
+                    std::process::exit(1);
                 }
             }
         } else if args.iter().any(|a| a == "--uninstall-autostart") {
