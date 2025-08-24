@@ -16,6 +16,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   APP_NAME: ztl
+  AWS_REGION: ap-south-1
+  AWS_S3_BUCKET: ztl-exe
 
 jobs:
   linux-build:
@@ -117,6 +119,19 @@ jobs:
           name: ${{ env.APP_NAME }}-${{ matrix.os_name }}-${{ matrix.arch }}
           path: dist/*
 
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Upload to S3
+        run: |
+          # Upload binaries to S3
+          aws s3 cp dist/ s3://${{ env.AWS_S3_BUCKET }}/releases/linux/${{ matrix.arch }}/ --recursive
+          echo "Uploaded ${{ matrix.arch }} binaries to S3"
+
   macos-build-intel:
     name: macOS x86_64
     runs-on: macos-13  # Intel runner
@@ -151,6 +166,19 @@ jobs:
           name: ${{ env.APP_NAME }}-macos-x86_64
           path: dist/*
 
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Upload to S3
+        run: |
+          # Upload macOS Intel binaries to S3
+          aws s3 cp dist/ s3://${{ env.AWS_S3_BUCKET }}/releases/macos/x86_64/ --recursive
+          echo "Uploaded macOS x86_64 binaries to S3"
+
   macos-build-arm:
     name: macOS arm64
     runs-on: macos-14  # Apple Silicon runner
@@ -183,6 +211,19 @@ jobs:
         with:
           name: ${{ env.APP_NAME }}-macos-aarch64
           path: dist/*
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Upload to S3
+        run: |
+          # Upload macOS ARM64 binaries to S3
+          aws s3 cp dist/ s3://${{ env.AWS_S3_BUCKET }}/releases/macos/aarch64/ --recursive
+          echo "Uploaded macOS aarch64 binaries to S3"
 
 
   release:
