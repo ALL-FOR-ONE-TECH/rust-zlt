@@ -44,39 +44,13 @@ jobs:
           target: ${{ matrix.target }}
           override: true
 
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            pkg-config \
-            libssl-dev \
-            libxcb1-dev \
-            libxcb-render0-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libdbus-1-dev \
-            libbz2-dev \
-            zlib1g-dev \
-            build-essential \
-            cmake \
-            clang \
-            llvm
-
       - name: Install cross-compilation dependencies
         if: matrix.use_cross == true
         run: |
-          # Add arm64 architecture first
-          sudo dpkg --add-architecture arm64
           sudo apt-get update
-          
-          # Install cross-compilation toolchain
-          sudo apt-get install -y \
-            gcc-aarch64-linux-gnu \
-            g++-aarch64-linux-gnu
-          
+          sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
           # Install cross for reliable cross-compilation
           cargo install cross --git https://github.com/cross-rs/cross
-
       - name: Build (cargo)
         if: matrix.use_cross == false
         run: cargo build --release --target ${{ matrix.target }}
@@ -90,24 +64,10 @@ jobs:
           pre-build = [
               "dpkg --add-architecture arm64",
               "apt-get update",
-              "apt-get install --assume-yes pkg-config libssl-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libdbus-1-dev libbz2-dev zlib1g-dev gcc-aarch64-linux-gnu"
-          ]
-          
-          [target.aarch64-unknown-linux-gnu.env]
-          passthrough = [
-              "PKG_CONFIG_ALLOW_CROSS=1"
+              "apt-get install --assume-yes libssl-dev:arm64"
           ]
           EOF
-          
-          # Set environment variables for cross-compilation
-          export PKG_CONFIG_ALLOW_CROSS=1
-          export CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc
-          export CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++
-          export AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar
-          export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
-          
           cross build --release --target ${{ matrix.target }}
-
       - name: Package
         shell: bash
         run: |
@@ -120,7 +80,6 @@ jobs:
           tar -C "$BIN_DIR" -czf "$OUT_DIR/${ARCHIVE_NAME}.tar.gz" "$BIN_NAME"
           # add checksums
           (cd "$OUT_DIR" && sha256sum "${ARCHIVE_NAME}.tar.gz" > "${ARCHIVE_NAME}.tar.gz.sha256")
-
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -141,20 +100,8 @@ jobs:
           target: x86_64-apple-darwin
           override: true
 
-      - name: Install system dependencies
-        run: |
-          # Install Homebrew dependencies for macOS build
-          brew update
-          brew install pkg-config openssl@3
-          # Set environment variables for OpenSSL
-          echo "OPENSSL_DIR=$(brew --prefix openssl@3)" >> $GITHUB_ENV
-          echo "PKG_CONFIG_PATH=$(brew --prefix openssl@3)/lib/pkgconfig" >> $GITHUB_ENV
-
       - name: Build
-        run: |
-          export OPENSSL_DIR=$(brew --prefix openssl@3)
-          export PKG_CONFIG_PATH=$(brew --prefix openssl@3)/lib/pkgconfig
-          cargo build --release --target x86_64-apple-darwin
+        run: cargo build --release --target x86_64-apple-darwin
 
       - name: Package
         shell: bash
@@ -167,7 +114,6 @@ jobs:
           # tar.gz for macOS
           tar -C "$BIN_DIR" -czf "$OUT_DIR/${ARCHIVE_NAME}.tar.gz" "$BIN_NAME"
           shasum -a 256 "$OUT_DIR/${ARCHIVE_NAME}.tar.gz" > "$OUT_DIR/${ARCHIVE_NAME}.tar.gz.sha256"
-
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -188,20 +134,8 @@ jobs:
           target: aarch64-apple-darwin
           override: true
 
-      - name: Install system dependencies
-        run: |
-          # Install Homebrew dependencies for macOS build
-          brew update
-          brew install pkg-config openssl@3
-          # Set environment variables for OpenSSL
-          echo "OPENSSL_DIR=$(brew --prefix openssl@3)" >> $GITHUB_ENV
-          echo "PKG_CONFIG_PATH=$(brew --prefix openssl@3)/lib/pkgconfig" >> $GITHUB_ENV
-
       - name: Build
-        run: |
-          export OPENSSL_DIR=$(brew --prefix openssl@3)
-          export PKG_CONFIG_PATH=$(brew --prefix openssl@3)/lib/pkgconfig
-          cargo build --release --target aarch64-apple-darwin
+        run: cargo build --release --target aarch64-apple-darwin
 
       - name: Package
         shell: bash
@@ -213,7 +147,6 @@ jobs:
           ARCHIVE_NAME=${APP_NAME}-macos-aarch64
           tar -C "$BIN_DIR" -czf "$OUT_DIR/${ARCHIVE_NAME}.tar.gz" "$BIN_NAME"
           shasum -a 256 "$OUT_DIR/${ARCHIVE_NAME}.tar.gz" > "$OUT_DIR/${ARCHIVE_NAME}.tar.gz.sha256"
-
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
