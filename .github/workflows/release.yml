@@ -55,7 +55,8 @@ jobs:
             libxcb-shape0-dev \
             libxcb-xfixes0-dev \
             libdbus-1-dev \
-            build-essential
+            build-essential \
+            gcc-multilib
 
       - name: Install cross-compilation dependencies
         if: matrix.use_cross == true
@@ -77,8 +78,19 @@ jobs:
           pre-build = [
               "dpkg --add-architecture arm64",
               "apt-get update",
-              "apt-get install --assume-yes libssl-dev:arm64 pkg-config:arm64 libxcb1-dev:arm64 libxcb-render0-dev:arm64 libxcb-shape0-dev:arm64 libxcb-xfixes0-dev:arm64 libdbus-1-dev:arm64"
+              "apt-get install --assume-yes pkg-config libssl-dev:arm64 libxcb1-dev:arm64 libxcb-render0-dev:arm64 libxcb-shape0-dev:arm64 libxcb-xfixes0-dev:arm64 libdbus-1-dev:arm64 gcc-aarch64-linux-gnu"
           ]
+          [target.aarch64-unknown-linux-gnu.env]
+          passthrough = [
+              "PKG_CONFIG_PATH",
+              "PKG_CONFIG_LIBDIR",
+              "PKG_CONFIG_SYSROOT_DIR"
+          ]
+          CC_aarch64_unknown_linux_gnu = "aarch64-linux-gnu-gcc"
+          CXX_aarch64_unknown_linux_gnu = "aarch64-linux-gnu-g++"
+          AR_aarch64_unknown_linux_gnu = "aarch64-linux-gnu-ar"
+          PKG_CONFIG_PATH = "/usr/lib/aarch64-linux-gnu/pkgconfig/:/usr/share/pkgconfig/"
+          PKG_CONFIG_ALLOW_CROSS = "1"
           EOF
           cross build --release --target ${{ matrix.target }}
 
@@ -118,6 +130,69 @@ jobs:
       - name: Build
         run: cargo build --release --target x86_64-apple-darwin
 
+      - name: Code Sign with Self-Signed Certificate
+        run: |
+          # Create a temporary keychain
+          KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain"
+          KEYCHAIN_PWD="temp_password_123"
+          
+          security create-keychain -p "$KEYCHAIN_PWD" "$KEYCHAIN_PATH"
+          security default-keychain -s "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PWD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -t 3600 -u "$KEYCHAIN_PATH"
+          
+          # Create self-signed certificate
+          cat > cert_config.txt << EOF
+          [ req ]
+          default_bits = 2048
+          distinguished_name = req_distinguished_name
+          req_extensions = v3_req
+          prompt = no
+          
+          [ req_distinguished_name ]
+          C = US
+          ST = CA
+          L = San Francisco
+          O = ZTL Development
+          OU = Development Team
+          CN = ZTL Code Signing Certificate
+          
+          [ v3_req ]
+          keyUsage = keyEncipherment, dataEncipherment, digitalSignature
+          extendedKeyUsage = codeSigning
+          EOF
+          
+          # Generate certificate and private key
+          openssl req -new -x509 -days 365 -nodes -config cert_config.txt \
+            -keyout private_key.pem -out certificate.pem
+          
+          # Convert to p12 format
+          openssl pkcs12 -export -out certificate.p12 \
+            -inkey private_key.pem -in certificate.pem -passout pass:temp123
+          
+          # Import certificate to keychain
+          security import certificate.p12 -k "$KEYCHAIN_PATH" -P temp123 \
+            -T /usr/bin/codesign -T /usr/bin/security
+          
+          # Set partition list to allow codesign access
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "$KEYCHAIN_PWD" "$KEYCHAIN_PATH"
+          
+          # Find certificate identity
+          CERT_IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | head -1 | grep -o '"[^"]*"' | tr -d '"')
+          echo "Using certificate identity: $CERT_IDENTITY"
+          
+          # Sign the binary
+          /usr/bin/codesign --force --sign "$CERT_IDENTITY" \
+            --options runtime --timestamp \
+            target/x86_64-apple-darwin/release/ztl -v
+          
+          # Verify signature
+          codesign -dv target/x86_64-apple-darwin/release/ztl
+          
+          # Clean up
+          rm -f private_key.pem certificate.pem certificate.p12 cert_config.txt
+
       - name: Package
         shell: bash
         run: |
@@ -152,6 +227,69 @@ jobs:
 
       - name: Build
         run: cargo build --release --target aarch64-apple-darwin
+
+      - name: Code Sign with Self-Signed Certificate
+        run: |
+          # Create a temporary keychain
+          KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain"
+          KEYCHAIN_PWD="temp_password_123"
+          
+          security create-keychain -p "$KEYCHAIN_PWD" "$KEYCHAIN_PATH"
+          security default-keychain -s "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PWD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -t 3600 -u "$KEYCHAIN_PATH"
+          
+          # Create self-signed certificate
+          cat > cert_config.txt << EOF
+          [ req ]
+          default_bits = 2048
+          distinguished_name = req_distinguished_name
+          req_extensions = v3_req
+          prompt = no
+          
+          [ req_distinguished_name ]
+          C = US
+          ST = CA
+          L = San Francisco
+          O = ZTL Development
+          OU = Development Team
+          CN = ZTL Code Signing Certificate
+          
+          [ v3_req ]
+          keyUsage = keyEncipherment, dataEncipherment, digitalSignature
+          extendedKeyUsage = codeSigning
+          EOF
+          
+          # Generate certificate and private key
+          openssl req -new -x509 -days 365 -nodes -config cert_config.txt \
+            -keyout private_key.pem -out certificate.pem
+          
+          # Convert to p12 format
+          openssl pkcs12 -export -out certificate.p12 \
+            -inkey private_key.pem -in certificate.pem -passout pass:temp123
+          
+          # Import certificate to keychain
+          security import certificate.p12 -k "$KEYCHAIN_PATH" -P temp123 \
+            -T /usr/bin/codesign -T /usr/bin/security
+          
+          # Set partition list to allow codesign access
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "$KEYCHAIN_PWD" "$KEYCHAIN_PATH"
+          
+          # Find certificate identity
+          CERT_IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | head -1 | grep -o '"[^"]*"' | tr -d '"')
+          echo "Using certificate identity: $CERT_IDENTITY"
+          
+          # Sign the binary
+          /usr/bin/codesign --force --sign "$CERT_IDENTITY" \
+            --options runtime --timestamp \
+            target/aarch64-apple-darwin/release/ztl -v
+          
+          # Verify signature
+          codesign -dv target/aarch64-apple-darwin/release/ztl
+          
+          # Clean up
+          rm -f private_key.pem certificate.pem certificate.p12 cert_config.txt
 
       - name: Package
         shell: bash
