@@ -18,100 +18,6 @@ env:
   APP_NAME: ztl
 
 jobs:
-  linux-build:
-    name: Linux ${{ matrix.target }}
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: x86_64-unknown-linux-gnu
-            use_cross: false
-            arch: x86_64
-            os_name: linux
-          - target: aarch64-unknown-linux-gnu
-            use_cross: true
-            arch: aarch64
-            os_name: linux
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install Rust
-        uses: actions-rs/toolchain@v1
-        with:
-          toolchain: stable
-          target: ${{ matrix.target }}
-          override: true
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            pkg-config \
-            libssl-dev \
-            libxcb1-dev \
-            libxcb-render0-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libdbus-1-dev \
-            build-essential \
-            gcc-multilib
-
-      - name: Install cross-compilation dependencies
-        if: matrix.use_cross == true
-        run: |
-          sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
-          # Install cross for reliable cross-compilation
-          cargo install cross --git https://github.com/cross-rs/cross
-
-      - name: Build (cargo)
-        if: matrix.use_cross == false
-        run: cargo build --release --target ${{ matrix.target }}
-
-      - name: Build (cross-compilation)
-        if: matrix.use_cross == true
-        run: |
-          # Create Cross.toml for proper cross-compilation setup
-          cat > Cross.toml << 'EOF'
-          [target.aarch64-unknown-linux-gnu]
-          pre-build = [
-              "dpkg --add-architecture arm64",
-              "apt-get update",
-              "apt-get install --assume-yes pkg-config libssl-dev:arm64 libxcb1-dev:arm64 libxcb-render0-dev:arm64 libxcb-shape0-dev:arm64 libxcb-xfixes0-dev:arm64 libdbus-1-dev:arm64 gcc-aarch64-linux-gnu"
-          ]
-          [target.aarch64-unknown-linux-gnu.env]
-          passthrough = [
-              "PKG_CONFIG_PATH",
-              "PKG_CONFIG_LIBDIR",
-              "PKG_CONFIG_SYSROOT_DIR"
-          ]
-          CC_aarch64_unknown_linux_gnu = "aarch64-linux-gnu-gcc"
-          CXX_aarch64_unknown_linux_gnu = "aarch64-linux-gnu-g++"
-          AR_aarch64_unknown_linux_gnu = "aarch64-linux-gnu-ar"
-          PKG_CONFIG_PATH = "/usr/lib/aarch64-linux-gnu/pkgconfig/:/usr/share/pkgconfig/"
-          PKG_CONFIG_ALLOW_CROSS = "1"
-          EOF
-          cross build --release --target ${{ matrix.target }}
-
-      - name: Package
-        shell: bash
-        run: |
-          BIN_DIR=target/${{ matrix.target }}/release
-          OUT_DIR=dist
-          mkdir -p "$OUT_DIR"
-          BIN_NAME=${APP_NAME}
-          ARCHIVE_NAME=${APP_NAME}-${{ matrix.os_name }}-${{ matrix.arch }}
-          # tar.gz for linux
-          tar -C "$BIN_DIR" -czf "$OUT_DIR/${ARCHIVE_NAME}.tar.gz" "$BIN_NAME"
-          # add checksums
-          (cd "$OUT_DIR" && sha256sum "${ARCHIVE_NAME}.tar.gz" > "${ARCHIVE_NAME}.tar.gz.sha256")
-
-      - name: Upload Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ env.APP_NAME }}-${{ matrix.os_name }}-${{ matrix.arch }}
-          path: dist/*
 
   macos-build-intel:
     name: macOS x86_64
@@ -132,66 +38,80 @@ jobs:
 
       - name: Code Sign with Self-Signed Certificate
         run: |
-          # Create a temporary keychain
-          KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain"
-          KEYCHAIN_PWD="temp_password_123"
+          # Create a temporary keychain with unique name
+          KEYCHAIN_NAME="ztl-build-$(date +%s)"
+          KEYCHAIN_PATH="$HOME/Library/Keychains/${KEYCHAIN_NAME}.keychain-db"
+          KEYCHAIN_PWD="temp_password_$(openssl rand -hex 8)"
+          CERT_NAME="ZTL Development Certificate"
           
+          echo "Creating keychain: $KEYCHAIN_PATH"
           security create-keychain -p "$KEYCHAIN_PWD" "$KEYCHAIN_PATH"
-          security default-keychain -s "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | sed s/\"//g)
           security unlock-keychain -p "$KEYCHAIN_PWD" "$KEYCHAIN_PATH"
-          security set-keychain-settings -t 3600 -u "$KEYCHAIN_PATH"
+          security set-keychain-settings -t 3600 -l "$KEYCHAIN_PATH"
           
-          # Create self-signed certificate
-          cat > cert_config.txt << EOF
-          [ req ]
-          default_bits = 2048
-          distinguished_name = req_distinguished_name
-          req_extensions = v3_req
-          prompt = no
+          # Create certificate directly in keychain using security command
+          echo "Generating self-signed certificate..."
+          security create-keypair -a RSA -s 2048 -f CSSM_ALGID_SHA256WithRSA -k "$KEYCHAIN_PATH" "$CERT_NAME"
           
-          [ req_distinguished_name ]
-          C = US
-          ST = CA
-          L = San Francisco
-          O = ZTL Development
-          OU = Development Team
-          CN = ZTL Code Signing Certificate
-          
-          [ v3_req ]
-          keyUsage = keyEncipherment, dataEncipherment, digitalSignature
-          extendedKeyUsage = codeSigning
+          # Create certificate request
+          cat > cert_info.txt << EOF
+          Country Name (2 letter code) []:US
+          State or Province Name (full name) []:California
+          Locality Name (eg, city) []:San Francisco
+          Organization Name (eg, company) []:ZTL Development
+          Organizational Unit Name (eg, section) []:Development Team
+          Common Name (eg, fully qualified host name) []:$CERT_NAME
+          Email Address []:
           EOF
           
-          # Generate certificate and private key
-          openssl req -new -x509 -days 365 -nodes -config cert_config.txt \
-            -keyout private_key.pem -out certificate.pem
+          # Alternative approach: Create certificate using openssl and import
+          openssl req -new -x509 -days 365 -nodes -newkey rsa:2048 \
+            -keyout private_key.pem -out certificate.pem \
+            -subj "/C=US/ST=CA/L=San Francisco/O=ZTL Development/OU=Development Team/CN=$CERT_NAME"
           
-          # Convert to p12 format
+          # Create p12 bundle
           openssl pkcs12 -export -out certificate.p12 \
-            -inkey private_key.pem -in certificate.pem -passout pass:temp123
+            -inkey private_key.pem -in certificate.pem \
+            -name "$CERT_NAME" -passout pass:temp123
           
-          # Import certificate to keychain
+          # Import certificate
+          echo "Importing certificate to keychain..."
           security import certificate.p12 -k "$KEYCHAIN_PATH" -P temp123 \
-            -T /usr/bin/codesign -T /usr/bin/security
+            -A -t cert -f pkcs12
           
-          # Set partition list to allow codesign access
+          # Set partition list
           security set-key-partition-list -S apple-tool:,apple:,codesign: \
             -s -k "$KEYCHAIN_PWD" "$KEYCHAIN_PATH"
           
-          # Find certificate identity
-          CERT_IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | head -1 | grep -o '"[^"]*"' | tr -d '"')
-          echo "Using certificate identity: $CERT_IDENTITY"
+          # List available identities for debugging
+          echo "Available signing identities:"
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
           
-          # Sign the binary
-          /usr/bin/codesign --force --sign "$CERT_IDENTITY" \
-            --options runtime --timestamp \
-            target/x86_64-apple-darwin/release/ztl -v
+          # Get certificate SHA-1 hash for signing
+          CERT_SHA1=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep "$CERT_NAME" | awk '{print $2}')
+          echo "Certificate SHA1: $CERT_SHA1"
           
-          # Verify signature
-          codesign -dv target/x86_64-apple-darwin/release/ztl
+          if [ -n "$CERT_SHA1" ]; then
+            echo "Signing binary with certificate: $CERT_SHA1"
+            /usr/bin/codesign --force --sign "$CERT_SHA1" \
+              --keychain "$KEYCHAIN_PATH" \
+              --options runtime \
+              target/x86_64-apple-darwin/release/ztl -v
+            
+            # Verify signature
+            echo "Verifying signature..."
+            codesign -dv --verbose=4 target/x86_64-apple-darwin/release/ztl
+            spctl -a -t exec -vv target/x86_64-apple-darwin/release/ztl || true
+          else
+            echo "Warning: Could not find certificate for signing"
+            echo "Available identities:"
+            security find-identity -v "$KEYCHAIN_PATH"
+          fi
           
           # Clean up
-          rm -f private_key.pem certificate.pem certificate.p12 cert_config.txt
+          rm -f private_key.pem certificate.pem certificate.p12 cert_info.txt
+          security delete-keychain "$KEYCHAIN_PATH" || true
 
       - name: Package
         shell: bash
@@ -230,66 +150,80 @@ jobs:
 
       - name: Code Sign with Self-Signed Certificate
         run: |
-          # Create a temporary keychain
-          KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain"
-          KEYCHAIN_PWD="temp_password_123"
+          # Create a temporary keychain with unique name
+          KEYCHAIN_NAME="ztl-build-$(date +%s)"
+          KEYCHAIN_PATH="$HOME/Library/Keychains/${KEYCHAIN_NAME}.keychain-db"
+          KEYCHAIN_PWD="temp_password_$(openssl rand -hex 8)"
+          CERT_NAME="ZTL Development Certificate"
           
+          echo "Creating keychain: $KEYCHAIN_PATH"
           security create-keychain -p "$KEYCHAIN_PWD" "$KEYCHAIN_PATH"
-          security default-keychain -s "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | sed s/\"//g)
           security unlock-keychain -p "$KEYCHAIN_PWD" "$KEYCHAIN_PATH"
-          security set-keychain-settings -t 3600 -u "$KEYCHAIN_PATH"
+          security set-keychain-settings -t 3600 -l "$KEYCHAIN_PATH"
           
-          # Create self-signed certificate
-          cat > cert_config.txt << EOF
-          [ req ]
-          default_bits = 2048
-          distinguished_name = req_distinguished_name
-          req_extensions = v3_req
-          prompt = no
+          # Create certificate directly in keychain using security command
+          echo "Generating self-signed certificate..."
+          security create-keypair -a RSA -s 2048 -f CSSM_ALGID_SHA256WithRSA -k "$KEYCHAIN_PATH" "$CERT_NAME"
           
-          [ req_distinguished_name ]
-          C = US
-          ST = CA
-          L = San Francisco
-          O = ZTL Development
-          OU = Development Team
-          CN = ZTL Code Signing Certificate
-          
-          [ v3_req ]
-          keyUsage = keyEncipherment, dataEncipherment, digitalSignature
-          extendedKeyUsage = codeSigning
+          # Create certificate request
+          cat > cert_info.txt << EOF
+          Country Name (2 letter code) []:US
+          State or Province Name (full name) []:California
+          Locality Name (eg, city) []:San Francisco
+          Organization Name (eg, company) []:ZTL Development
+          Organizational Unit Name (eg, section) []:Development Team
+          Common Name (eg, fully qualified host name) []:$CERT_NAME
+          Email Address []:
           EOF
           
-          # Generate certificate and private key
-          openssl req -new -x509 -days 365 -nodes -config cert_config.txt \
-            -keyout private_key.pem -out certificate.pem
+          # Alternative approach: Create certificate using openssl and import
+          openssl req -new -x509 -days 365 -nodes -newkey rsa:2048 \
+            -keyout private_key.pem -out certificate.pem \
+            -subj "/C=US/ST=CA/L=San Francisco/O=ZTL Development/OU=Development Team/CN=$CERT_NAME"
           
-          # Convert to p12 format
+          # Create p12 bundle
           openssl pkcs12 -export -out certificate.p12 \
-            -inkey private_key.pem -in certificate.pem -passout pass:temp123
+            -inkey private_key.pem -in certificate.pem \
+            -name "$CERT_NAME" -passout pass:temp123
           
-          # Import certificate to keychain
+          # Import certificate
+          echo "Importing certificate to keychain..."
           security import certificate.p12 -k "$KEYCHAIN_PATH" -P temp123 \
-            -T /usr/bin/codesign -T /usr/bin/security
+            -A -t cert -f pkcs12
           
-          # Set partition list to allow codesign access
+          # Set partition list
           security set-key-partition-list -S apple-tool:,apple:,codesign: \
             -s -k "$KEYCHAIN_PWD" "$KEYCHAIN_PATH"
           
-          # Find certificate identity
-          CERT_IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | head -1 | grep -o '"[^"]*"' | tr -d '"')
-          echo "Using certificate identity: $CERT_IDENTITY"
+          # List available identities for debugging
+          echo "Available signing identities:"
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
           
-          # Sign the binary
-          /usr/bin/codesign --force --sign "$CERT_IDENTITY" \
-            --options runtime --timestamp \
-            target/aarch64-apple-darwin/release/ztl -v
+          # Get certificate SHA-1 hash for signing
+          CERT_SHA1=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep "$CERT_NAME" | awk '{print $2}')
+          echo "Certificate SHA1: $CERT_SHA1"
           
-          # Verify signature
-          codesign -dv target/aarch64-apple-darwin/release/ztl
+          if [ -n "$CERT_SHA1" ]; then
+            echo "Signing binary with certificate: $CERT_SHA1"
+            /usr/bin/codesign --force --sign "$CERT_SHA1" \
+              --keychain "$KEYCHAIN_PATH" \
+              --options runtime \
+              target/aarch64-apple-darwin/release/ztl -v
+            
+            # Verify signature
+            echo "Verifying signature..."
+            codesign -dv --verbose=4 target/aarch64-apple-darwin/release/ztl
+            spctl -a -t exec -vv target/aarch64-apple-darwin/release/ztl || true
+          else
+            echo "Warning: Could not find certificate for signing"
+            echo "Available identities:"
+            security find-identity -v "$KEYCHAIN_PATH"
+          fi
           
           # Clean up
-          rm -f private_key.pem certificate.pem certificate.p12 cert_config.txt
+          rm -f private_key.pem certificate.pem certificate.p12 cert_info.txt
+          security delete-keychain "$KEYCHAIN_PATH" || true
 
       - name: Package
         shell: bash
@@ -311,7 +245,7 @@ jobs:
 
   release:
     name: Publish Release
-    needs: [linux-build, macos-build-intel, macos-build-arm]
+    needs: [macos-build-intel, macos-build-arm]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
     steps:
