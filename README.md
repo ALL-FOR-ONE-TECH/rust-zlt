@@ -40,3 +40,4 @@ For detailed documentation, please refer to the source code comments and module 
 
 This project is licensed under the MIT License - see the LICENSE file for details.
 
+improve the code very low detection and also more stealth improvements and also acess the system from the low level acess and also  using like direct api or indirect api of the kernel for stealth improvements also improve the code 

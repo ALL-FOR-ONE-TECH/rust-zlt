@@ -1,3 +1,37 @@
+//! Welcome to ZTL's File Server - The Heart of File Operations!
+//! 
+//! This is where all the magic happens when it comes to files. Think of this module as your
+//! personal file butler - it can show you what's in any folder, let you upload and download
+//! files, preview almost anything you throw at it, and even create ZIP files on the fly.
+//! 
+//! ## What Makes This File Server Special?
+//! 
+//! Unlike a basic web server that just serves static files, our file server is like having
+//! a smart assistant that understands your files:
+//! 
+//! * **Smart Previews**: Want to peek at an image, video, PDF, or code file? No problem!
+//! * **Dual-Mode HTML Preview**: See web pages as they'd look in a browser OR as raw code
+//! * **Instant ZIP Downloads**: Need a whole folder? We'll zip it up for you in seconds
+//! * **Modern UI**: Beautiful starfield background animation that matches our login page
+//! * **Secure Access**: Every operation requires authentication - no sneaky file access!
+//! * **Smart File Handling**: We detect file types automatically and handle them perfectly
+//! 
+//! ## The User Experience
+//! 
+//! When you browse files with ZTL, you're not just looking at a boring directory listing.
+//! You get a Netflix-like experience for your files:
+//! - Hover over any file to see a preview thumbnail
+//! - Click to get a full preview with syntax highlighting for code
+//! - Download individual files or entire folders as ZIP
+//! - Upload multiple files with a drag-and-drop interface
+//! - Navigate with breadcrumb trails and back/forward buttons
+//! 
+//! ## Security First
+//! 
+//! Every single file operation goes through our authentication system. No valid session cookie?
+//! No file access. It's that simple. We also sandbox HTML previews to prevent any nasty
+//! surprises from malicious files.
+
 use crate::config::Config;
 use crate::stealth::a1;
 use actix_files::NamedFile;

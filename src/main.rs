@@ -1,33 +1,40 @@
-//! ZTL (Zero Time Link) - Main Application Entry Point
+//! # ZTL (Zero Time Link) - The Heart of the Operation
 //! 
-//! This module serves as the main entry point for the ZTL application, a secure file transfer
-//! service with built-in authentication, tunneling, and stealth capabilities.
+//! Welcome to ZTL, where secure file transfers meet stealth technology. This is where everything
+//! comes together - think of this as the conductor of our digital orchestra.
 //! 
-//! # Features
+//! ## What Makes ZTL Special?
 //! 
-//! * Web-based file server with authentication
-//! * Automatic ngrok tunnel creation for public access
-//! * Stealth operations for secure execution
-//! * Self-destruct capability for secure termination
-//! * Dynamic port allocation
-//! * Telegram notifications for status updates
+//! ZTL isn't just another file server. It's a sophisticated piece of software designed for situations
+//! where you need to move files quickly, securely, and without leaving traces. Whether you're a
+//! security researcher, pentester, or just someone who values privacy, ZTL has your back.
 //! 
-//! # Architecture
+//! ## The Magic Under the Hood
 //! 
-//! The application is built using the Actix-web framework and consists of several key components:
-//! * Authentication system with login page
-//! * File server for handling uploads and downloads
-//! * Background services for tunneling and connectivity monitoring
-//! * Stealth operations for secure execution
+//! * **Smart Web Server**: Built on Actix-web, it's fast and handles multiple users like a pro
+//! * **Automatic Tunneling**: Uses ngrok to punch through firewalls and NAT - no port forwarding hassles
+//! * **Stealth Mode**: Flies under the radar with advanced evasion techniques
+//! * **Self-Destruct**: Like something out of a spy movie - automatically cleans up after itself
+//! * **Dynamic Everything**: Ports, delays, behaviors - nothing is predictable
+//! * **Telegram Integration**: Get updates on your phone, control remotely
 //! 
-//! # Security
+//! ## How It All Works Together
 //! 
-//! The application implements several security measures:
-//! * Session-based authentication
-//! * Encrypted file transfers
-//! * Stealth operations to avoid detection
-//! * Self-destruct capability
-//! * Secure configuration handling
+//! Think of ZTL as a Swiss Army knife for file operations:
+//! 1. **Authentication**: Keeps the bad guys out with solid login protection
+//! 2. **File Server**: Handles your uploads/downloads with a beautiful web interface
+//! 3. **Tunneling**: Makes your local server accessible from anywhere on the internet
+//! 4. **Stealth Operations**: Keeps everything running smoothly without attracting attention
+//! 5. **Monitoring**: Watches network connectivity and heals itself if things go wrong
+//! 
+//! ## Security Philosophy
+//! 
+//! We believe in defense in depth. Every layer matters:
+//! * Session cookies for authentication (no tokens floating around)
+//! * Encrypted everything (files, configs, communications)
+//! * Stealth operations that adapt to their environment
+//! * Time-based self-destruction (because permanent is rarely good in security)
+//! * Dynamic resource management (behaves like normal software)
 
 mod auth;
 mod config;
@@ -38,6 +45,7 @@ mod ngrok;
 mod notification;
 mod stealth;
 mod utils;
+mod autostart;
 mod telegram_bot;
 
 use actix_web::{
@@ -63,16 +71,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 // Global flag to signal shutdown
 static SHUTDOWN_SIGNAL: AtomicBool = AtomicBool::new(false);
 
-/// Structure representing the login form data
+/// Simple login form structure
+/// 
+/// Nothing fancy here - just captures what users type into the login form.
+/// We keep it simple because sometimes simple is more secure.
 #[derive(Deserialize)]
 struct LoginForm {
     username: String,
     password: String,
 }
 
-/// Handler for serving the login page
+/// Shows the login page to users
 /// 
-/// Returns an HTML response with the login template
+/// This is the front door to ZTL. We render a clean, simple login form that doesn't
+/// scream "I'm a security tool!" - it just looks like any other login page you'd find
+/// on the internet.
 async fn login_page() -> HttpResponse {
     let template = LoginTemplate { error: None };
     match template.render() {
@@ -83,16 +96,14 @@ async fn login_page() -> HttpResponse {
     }
 }
 
-/// Handler for processing login form submissions
+/// Handles login attempts
 /// 
-/// # Arguments
+/// When someone submits the login form, this is where the magic happens. We check their
+/// credentials against our user database and either let them in or politely tell them
+/// to try again. On success, we set a secure session cookie and redirect them to the
+/// main file interface.
 /// 
-/// * `form` - The submitted login form data
-/// * `auth_state` - The application's authentication state
-/// 
-/// # Returns
-/// 
-/// Returns a redirect to the main page on success or the login page with an error on failure
+/// Security note: We use secure, HTTP-only cookies to prevent XSS attacks.
 async fn login_handler(
     form: Form<LoginForm>,
     auth_state: web::Data<AuthState>,
@@ -121,11 +132,13 @@ async fn login_handler(
     }
 }
 
-/// Starts the self-destruct timer for automatic shutdown
+/// The self-destruct mechanism
 /// 
-/// # Arguments
+/// This is our insurance policy. ZTL automatically shuts down after a set time to ensure
+/// it doesn't run indefinitely on target systems. Think of it as a dead man's switch -
+/// if something goes wrong or we forget about it, ZTL cleans up after itself.
 /// 
-/// * `duration` - The time until shutdown
+/// By default, it gives you 1 hour to do your work, then gracefully exits.
 async fn start_self_destruct_timer(duration: Duration) {
     info!("Self-destruct timer started for {} seconds", duration.as_secs());
     sleep(duration).await;
@@ -133,18 +146,51 @@ async fn start_self_destruct_timer(duration: Duration) {
     SHUTDOWN_SIGNAL.store(true, Ordering::SeqCst);
 }
 
-/// Main application entry point
+/// The main event - where ZTL comes to life
 /// 
-/// Sets up and runs the HTTP server with all required services:
-/// * Authentication
-/// * File server
-/// * Ngrok tunneling
-/// * Connectivity monitoring
-/// * Stealth operations
+/// This is where we orchestrate the entire operation. We start by doing some sneaky
+/// environment checks (gotta make sure we're not in a sandbox), then spin up all our
+/// services: the web server, tunneling, stealth operations, and monitoring.
+/// 
+/// It's like conducting a symphony - every component has to start at the right time
+/// and work together harmoniously.
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
     // Initialize logger
     env_logger::init_from_env(env_logger::Env::new().default_filter_or("info"));
+    // Handle CLI flags early
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if args.iter().any(|a| a == "--install-autostart") {
+            match autostart::install_autostart() {
+                Ok(msg) => {
+                    info!("{}", msg);
+                    println!("{}", msg);
+                    // Exit after installing autostart; do NOT start the app
+                    std::process::exit(0);
+                }
+                Err(e) => {
+                    error!("Autostart install failed: {}", e);
+                    eprintln!("Autostart install failed: {}", e);
+                    // Exit with failure; do NOT start the app
+                    std::process::exit(1);
+                }
+            }
+        } else if args.iter().any(|a| a == "--uninstall-autostart") {
+            match autostart::uninstall_autostart() {
+                Ok(msg) => {
+                    info!("{}", msg);
+                    println!("{}", msg);
+                    std::process::exit(0);
+                }
+                Err(e) => {
+                    error!("Autostart uninstall failed: {}", e);
+                    eprintln!("Autostart uninstall failed: {}", e);
+                    std::process::exit(1);
+                }
+            }
+        }
+    }
     
     // Initialize random seed
     let sleep_time = {

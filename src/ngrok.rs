@@ -1,24 +1,34 @@
-//! Ngrok Integration Module
+//! # Ngrok Integration - The Internet Highway
 //! 
-//! This module handles the integration with ngrok for creating public tunnels
-//! to the local file server. It manages tunnel creation, monitoring, and
-//! notification of tunnel status changes.
+//! This is ZTL's magic trick for reaching the internet. Ngrok is like having a secret tunnel
+//! that connects your local computer directly to the web, bypassing all the firewalls, NAT,
+//! and other network obstacles that normally keep you trapped behind your router.
 //! 
-//! # Features
+//! ## Why Ngrok is Awesome
 //! 
-//! * Automatic tunnel creation
-//! * Error handling and retry logic
-//! * Telegram notifications for tunnel status
-//! * Background tunnel maintenance
-//! * Custom header configuration
+//! Imagine you're running ZTL on your laptop at a coffee shop. Normally, nobody on the
+//! internet can reach your laptop directly - it's hidden behind the coffee shop's WiFi.
+//! But ngrok creates a public URL (like `https://abc123.ngrok-free.app`) that tunnels
+//! traffic directly to your laptop. It's like having a secret passage!
 //! 
-//! # Security
+//! ## What This Module Does
 //! 
-//! The module implements several security measures:
-//! * Authentication using ngrok tokens
-//! * Secure tunnel configuration
-//! * Error notifications for monitoring
-//! * Automatic tunnel recovery
+//! * **Automatic Tunnel Creation**: We handle all the ngrok setup for you
+//! * **Smart Error Handling**: If things go wrong, we try again (and tell you about it)
+//! * **Telegram Notifications**: Get the tunnel URL sent directly to your phone
+//! * **Background Maintenance**: The tunnel stays alive without you thinking about it
+//! * **Security Headers**: We add headers to make the tunnel behave nicely
+//! 
+//! ## The Security Angle
+//! 
+//! While ngrok is incredibly useful, it also creates a public endpoint to your machine.
+//! That's why we:
+//! - Use authentication tokens (only authorized ngrok accounts can create tunnels)
+//! - Add security headers to prevent browser warnings
+//! - Monitor tunnel health and send alerts if something breaks
+//! - Keep everything encrypted in transit
+//! 
+//! Think of it as opening a heavily guarded door to the internet - useful, but secure.
 
 use crate::config::Config;
 use crate::encryption::aa27;
@@ -29,22 +39,22 @@ use url::Url;
 use ngrok::config::ForwarderBuilder;
 use ngrok::tunnel::{EndpointInfo, TunnelInfo};
 
-/// Sets up an ngrok tunnel for the specified port
+/// The tunnel creator - where the magic happens
 /// 
-/// This function:
-/// 1. Retrieves the ngrok auth token from config
-/// 2. Establishes a connection to ngrok
-/// 3. Creates an HTTP tunnel to the local port
-/// 4. Sets up forwarding with custom headers
-/// 5. Sends notifications about tunnel status
+/// This is the main event! This function takes your local port (like 8082) and creates
+/// a public internet URL that anyone can use to reach your ZTL server. It's like turning
+/// your laptop into a website that the whole world can access.
 /// 
-/// # Arguments
+/// Here's what happens behind the scenes:
+/// 1. We grab your encrypted ngrok auth token from the config
+/// 2. Connect to ngrok's servers (they're the tunnel experts)
+/// 3. Ask ngrok to create an HTTP tunnel pointing to your local port
+/// 4. Add some headers to make browsers happy
+/// 5. Send you a Telegram message with the new public URL
+/// 6. Keep the tunnel alive in the background
 /// 
-/// * `port` - The local port to tunnel
-/// 
-/// # Returns
-/// 
-/// Returns the public URL of the tunnel, or an empty string on failure
+/// If anything goes wrong, we'll let you know via Telegram and return an empty string
+/// (which is programmer-speak for "sorry, it didn't work").
 pub async fn setup_ngrok_tunnel(port: u16) -> String {
     // Get auth token from config
     let config = Config::new();
@@ -119,11 +129,13 @@ pub async fn setup_ngrok_tunnel(port: u16) -> String {
     url
 }
 
-/// Helper function to send error notifications via Telegram
+/// The messenger - tells you when things go wrong
 /// 
-/// # Arguments
+/// When ngrok has a bad day (and trust me, it happens), this function sends you a
+/// Telegram message so you're not left wondering why your tunnel disappeared.
 /// 
-/// * `message` - The error message to send
+/// It's like having a helpful assistant who taps you on the shoulder and says,
+/// "Hey, that thing you were expecting to work? Yeah, it didn't."
 async fn send_error_notification(message: &str) {
     let notifier = TelegramNotifier;
     if let Err(e) = notifier.send_notification(message).await {

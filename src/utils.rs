@@ -1,23 +1,33 @@
-//! Utility Module
+//! ZTL's Swiss Army Knife - The Little Helpers That Make Everything Work!
 //! 
-//! This module provides various utility functions used throughout the application.
-//! Currently, it focuses on network-related utilities, particularly port management
-//! and availability checking.
+//! This module is like that handy toolbox in your garage - small but indispensable. It contains
+//! all the utility functions that other modules rely on to do their job smoothly. Think of it
+//! as ZTL's helpful assistant that handles the small but important details.
 //! 
-//! # Features
+//! ## The Port Management Problem
 //! 
-//! * Dynamic port allocation
-//! * Port availability checking
-//! * Random port generation
-//! * Error handling for network operations
+//! One of the biggest headaches in network applications is port conflicts. You want to run
+//! your server on port 8080, but something else is already using it! Instead of crashing
+//! or giving up, ZTL's utilities are smart about this:
 //! 
-//! # Usage
+//! * **Smart Port Finding**: We start with your preferred port, but if it's busy, we politely
+//!   try the next one, then the next, until we find one that's free
+//! * **Random Port Fallback**: If we can't find anything in the normal range, we pick a
+//!   random high port that's almost guaranteed to be available
+//! * **Graceful Logging**: We tell you exactly what's happening so you're never left guessing
 //! 
-//! The module is primarily used during application startup to:
-//! 1. Find available ports for the HTTP server
-//! 2. Handle port conflicts gracefully
-//! 3. Generate random ports when needed
-//! 4. Provide detailed error information
+//! ## Why This Matters
+//! 
+//! Imagine trying to start ZTL and getting a cryptic "Address already in use" error.
+//! Frustrating, right? Our utilities eliminate that frustration by:
+//! 
+//! - Automatically finding alternative ports when your first choice is taken
+//! - Providing clear, helpful error messages
+//! - Making port conflicts a thing of the past
+//! - Ensuring ZTL can start up reliably every time
+//! 
+//! It's the difference between "ERROR: Port 8080 in use" and "Port 8080 was busy, 
+//! using port 8082 instead" - much more user-friendly!
 
 use std::net::{TcpListener, SocketAddr, IpAddr, Ipv4Addr};
 use log::{info, warn};

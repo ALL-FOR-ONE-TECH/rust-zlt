@@ -1,22 +1,38 @@
-//! Notification Module
+//! ZTL's Personal Message Delivery Service - Never Miss an Update!
 //! 
-//! This module provides notification capabilities for the ZLT application.
-//! Currently, it implements Telegram-based notifications with support for
-//! multiple bots and chat IDs for redundancy.
+//! This is ZTL's way of keeping you in the loop, no matter where you are. Think of it as
+//! having a personal assistant who sends you instant updates about everything important
+//! happening with your ZTL server. Server comes online? You'll know. Connection problems?
+//! You'll be the first to hear about it!
 //! 
-//! # Features
+//! ## Why Telegram?
 //! 
-//! * Multiple Telegram bot support
-//! * Retry mechanism with exponential backoff
-//! * Rate limiting for notifications
-//! * Error handling and logging
-//! * Configurable timeouts
+//! We chose Telegram because it's fast, reliable, and works everywhere. Whether you're
+//! on your phone, tablet, or computer, you'll get instant notifications. Plus, Telegram
+//! bots are free and don't require phone numbers - perfect for privacy-conscious users!
 //! 
-//! # Architecture
+//! ## The Redundancy Strategy
 //! 
-//! The module uses a trait-based design to allow for different notification
-//! systems to be implemented. Currently, only Telegram is implemented, but
-//! the design allows for easy addition of other notification systems.
+//! We don't trust just one bot or one chat. What if Telegram has issues? What if one
+//! bot gets rate-limited? That's why we use:
+//! 
+//! * **Multiple Bot Tokens**: If one bot fails, we try another
+//! * **Multiple Chat IDs**: Messages go to multiple destinations for reliability  
+//! * **Smart Retry Logic**: Failed messages get retried with exponential backoff
+//! * **Random Delays**: We add small random delays to avoid hitting rate limits
+//! 
+//! ## The User Experience
+//! 
+//! Getting notified is seamless. When your ZTL server starts up and creates an ngrok
+//! tunnel, you'll get a message like:
+//! 
+//! "🌐 Server Online: https://abc123.ngrok-free.app"
+//! 
+//! If your connection drops and reconnects, you'll get:
+//! 
+//! "🔄 Connection Restored\n🌐 New URL: https://xyz789.ngrok-free.app"
+//! 
+//! It's like having a reliable friend who always keeps you updated!
 
 use crate::config::Config;
 use crate::encryption::aa27;
