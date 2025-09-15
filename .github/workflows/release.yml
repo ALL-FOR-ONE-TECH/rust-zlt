@@ -269,11 +269,15 @@ jobs:
       - name: Install Windows dependencies
         run: |
           # Install Visual Studio Build Tools components
-          choco install visualstudio2022buildtools --package-parameters "--add Microsoft.VisualStudio.Workload.VCTools --add Microsoft.VisualStudio.Component.Windows10SDK.20348"
+          choco install visualstudio2022buildtools --package-parameters "--add Microsoft.VisualStudio.Workload.VCTools --add Microsoft.VisualStudio.Component.Windows11SDK.22621"
           # Install OpenSSL for Windows
           choco install openssl
           # Install pkg-config for Windows
           choco install pkgconfiglite
+          # Install NASM for cryptographic libraries
+          choco install nasm
+          # Install Perl for OpenSSL
+          choco install strawberryperl
 
       - name: Set environment variables
         run: |
@@ -281,24 +285,40 @@ jobs:
           echo "OPENSSL_LIB_DIR=C:\Program Files\OpenSSL-Win64\lib" >> $env:GITHUB_ENV
           echo "OPENSSL_INCLUDE_DIR=C:\Program Files\OpenSSL-Win64\include" >> $env:GITHUB_ENV
           echo "PKG_CONFIG_PATH=C:\ProgramData\chocolatey\lib\pkgconfiglite\tools\pkg-config\bin" >> $env:GITHUB_ENV
+          echo "VCPKG_ROOT=C:\vcpkg" >> $env:GITHUB_ENV
+          echo "CMAKE_TOOLCHAIN_FILE=C:\vcpkg\scripts\buildsystems\vcpkg.cmake" >> $env:GITHUB_ENV
 
       - name: Build
-        run: cargo build --release --target ${{ matrix.target }}
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static"
+        run: |
+          # Add Rust target if not already installed
+          rustup target add ${{ matrix.target }}
+          # Build with static linking for better compatibility
+          cargo build --release --target ${{ matrix.target }}
 
       - name: Package
-        shell: bash
+        shell: pwsh
         run: |
-          BIN_DIR=target/${{ matrix.target }}/release
-          OUT_DIR=dist
-          mkdir -p "$OUT_DIR"
-          BIN_NAME=${APP_NAME}.exe
-          ARCHIVE_NAME=${APP_NAME}-${{ matrix.os_name }}-${{ matrix.arch }}
-          # zip for Windows
-          cd "$BIN_DIR"
-          7z a "../../${OUT_DIR}/${ARCHIVE_NAME}.zip" "$BIN_NAME"
-          cd ../../../
-          # add checksums
-          (cd "$OUT_DIR" && certutil -hashfile "${ARCHIVE_NAME}.zip" SHA256 > "${ARCHIVE_NAME}.zip.sha256")
+          $BIN_DIR = "target/${{ matrix.target }}/release"
+          $OUT_DIR = "dist"
+          New-Item -ItemType Directory -Force -Path $OUT_DIR
+          $BIN_NAME = "zlt.exe"
+          $ARCHIVE_NAME = "zlt-${{ matrix.os_name }}-${{ matrix.arch }}"
+          
+          # Check if binary exists
+          if (Test-Path "$BIN_DIR\$BIN_NAME") {
+            # Create zip archive
+            Compress-Archive -Path "$BIN_DIR\$BIN_NAME" -DestinationPath "$OUT_DIR\$ARCHIVE_NAME.zip" -Force
+            # Generate checksum
+            $hash = Get-FileHash "$OUT_DIR\$ARCHIVE_NAME.zip" -Algorithm SHA256
+            "$($hash.Hash.ToLower())  $ARCHIVE_NAME.zip" | Out-File -FilePath "$OUT_DIR\$ARCHIVE_NAME.zip.sha256" -Encoding ASCII
+            Write-Host "Successfully packaged $ARCHIVE_NAME.zip"
+          } else {
+            Write-Host "Error: Binary $BIN_NAME not found in $BIN_DIR"
+            Get-ChildItem $BIN_DIR
+            exit 1
+          }
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
