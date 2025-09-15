@@ -41,7 +41,7 @@ use crate::notification::{NotificationSystem, TelegramNotifier};
 use crate::ngrok::setup_ngrok_tunnel;
 
 /// Default interval between connectivity checks (in seconds)
-const CHECK_INTERVAL: u64 = 60;
+const CHECK_INTERVAL: u64 = 30;
 
 /// Timeout for connectivity tests (in seconds)
 const CONNECTIVITY_TEST_TIMEOUT: u64 = 5;
@@ -50,7 +50,7 @@ const CONNECTIVITY_TEST_TIMEOUT: u64 = 5;
 const MAX_RETRIES: u32 = 3;
 
 /// Number of consecutive failures before considering connection lost
-const FAILURE_THRESHOLD: u32 = 3;
+const FAILURE_THRESHOLD: u32 = 2;
 
 /// Manages network connectivity monitoring and tunnel maintenance
 pub struct ConnectivityMonitor {
@@ -142,6 +142,7 @@ impl ConnectivityMonitor {
             "https://httpbin.org/get",
         ];
 
+        info!("Testing {} endpoints for connectivity...", test_endpoints.len());
         let client = &self.client;
         let checks: Vec<_> = test_endpoints
             .iter()
@@ -152,19 +153,23 @@ impl ConnectivityMonitor {
         let results = join_all(checks).await;
         let successful_checks = results.into_iter().filter(|&result| result).count();
         
+        info!("Successful endpoint checks: {}/{}", successful_checks, test_endpoints.len());
+        
         // Consider connection good if at least 2 out of 4 endpoints respond
         let is_connected = successful_checks >= 2;
         
         if is_connected {
+            if self.failure_count > 0 {
+                info!("Connection restored! Resetting failure count from {}", self.failure_count);
+            }
             self.failure_count = 0;
             self.last_successful_check = std::time::Instant::now();
             true
         } else {
             self.failure_count += 1;
-            // Only consider truly disconnected after multiple consecutive failures
-            // and if it's been a while since last successful check
-            let time_since_success = self.last_successful_check.elapsed();
-            self.failure_count >= FAILURE_THRESHOLD && time_since_success > Duration::from_secs(120)
+            warn!("Connection check failed! Failure count: {}/{}", self.failure_count, FAILURE_THRESHOLD);
+            // More aggressive detection - consider disconnected after fewer failures
+            self.failure_count >= FAILURE_THRESHOLD
         }
     }
 
@@ -218,7 +223,7 @@ impl ConnectivityMonitor {
         }
         
         let notifier = TelegramNotifier;
-        let message = format!("🔄 Connection Restored\n🌐 New URL: {}", new_url);
+        let message = format!("Connection Restored\nNew URL: {}\n\nNgrok tunnel recreated successfully!", new_url);
         
         if let Err(e) = notifier.send_notification(&message).await {
             error!("Failed to send reconnection notification: {}", e);
@@ -233,29 +238,33 @@ impl ConnectivityMonitor {
     /// Uses conservative approach to avoid false positives and unnecessary reconnections.
     pub async fn start_monitoring(&mut self) {
         info!("Starting connectivity monitoring with improved reliability...");
+        info!("Check interval: {}s, Failure threshold: {}", CHECK_INTERVAL, FAILURE_THRESHOLD);
         let mut was_disconnected = false;
         let monitoring = self.is_monitoring.clone();
         let mut tunnel_check_failures = 0;
 
         while monitoring.load(Ordering::Relaxed) {
+            info!("Performing connectivity check (failures: {})", self.failure_count);
             let is_connected = self.check_internet_connection().await;
+            info!("Connectivity status: {} (was_disconnected: {})", is_connected, was_disconnected);
 
             match (is_connected, was_disconnected) {
                 (true, true) => {
                     info!("Internet connection restored after {} consecutive failures, attempting to reconnect ngrok...", self.failure_count);
                     match self.reconnect_ngrok().await {
                         Ok(new_url) => {
+                            info!("Ngrok reconnected successfully: {}", new_url);
                             self.send_reconnection_notification(&new_url).await;
                             was_disconnected = false;
                             tunnel_check_failures = 0;
                         }
                         Err(e) => {
-                            error!("Failed to reconnect: {}", e);
+                            error!("Failed to reconnect ngrok: {}", e);
                         }
                     }
                 }
                 (false, false) => {
-                    if self.failure_count == FAILURE_THRESHOLD {
+                    if self.failure_count >= FAILURE_THRESHOLD {
                         warn!("Internet connection lost after {} consecutive failures, waiting for restoration...", FAILURE_THRESHOLD);
                         was_disconnected = true;
                     }

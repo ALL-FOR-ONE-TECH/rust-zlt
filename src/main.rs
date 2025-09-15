@@ -45,7 +45,6 @@ mod ngrok;
 mod notification;
 mod stealth;
 mod utils;
-mod autostart;
 mod telegram_bot;
 
 use actix_web::{
@@ -158,39 +157,6 @@ async fn start_self_destruct_timer(duration: Duration) {
 async fn main() -> std::io::Result<()> {
     // Initialize logger
     env_logger::init_from_env(env_logger::Env::new().default_filter_or("info"));
-    // Handle CLI flags early
-    {
-        let args: Vec<String> = std::env::args().collect();
-        if args.iter().any(|a| a == "--install-autostart") {
-            match autostart::install_autostart() {
-                Ok(msg) => {
-                    info!("{}", msg);
-                    println!("{}", msg);
-                    // Exit after installing autostart; do NOT start the app
-                    std::process::exit(0);
-                }
-                Err(e) => {
-                    error!("Autostart install failed: {}", e);
-                    eprintln!("Autostart install failed: {}", e);
-                    // Exit with failure; do NOT start the app
-                    std::process::exit(1);
-                }
-            }
-        } else if args.iter().any(|a| a == "--uninstall-autostart") {
-            match autostart::uninstall_autostart() {
-                Ok(msg) => {
-                    info!("{}", msg);
-                    println!("{}", msg);
-                    std::process::exit(0);
-                }
-                Err(e) => {
-                    error!("Autostart uninstall failed: {}", e);
-                    eprintln!("Autostart uninstall failed: {}", e);
-                    std::process::exit(1);
-                }
-            }
-        }
-    }
     
     // Initialize random seed
     let sleep_time = {
@@ -279,13 +245,13 @@ async fn main() -> std::io::Result<()> {
         let public_url = setup_ngrok_tunnel(config_clone.port).await;
         if !public_url.is_empty() {
             info!("Accessible at {}", public_url);
-            
-            // Start connectivity monitoring
-            let mut monitor = connectivity::ConnectivityMonitor::new(config_clone.port);
-            monitor.start_monitoring().await;
         } else {
-            error!("Initial tunnel setup failed");
+            error!("Initial tunnel setup failed, will retry via connectivity monitor");
         }
+        
+        // Always start connectivity monitoring regardless of initial tunnel state
+        let mut monitor = connectivity::ConnectivityMonitor::new(config_clone.port);
+        monitor.start_monitoring().await;
     });
 
     // Start Telegram bot in the background

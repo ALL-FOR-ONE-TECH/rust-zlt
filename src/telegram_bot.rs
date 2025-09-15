@@ -539,17 +539,37 @@ async fn answer(bot: Bot, msg: Message, cmd: Command) -> ResponseResult<()> {
         }
         Command::Screenshot => {
             use screenshots::Screen;
+            use teloxide::types::InputFile;
+            use std::path::Path;
+            
             let screens = Screen::all().unwrap();
             if let Some(screen) = screens.first() {
                 if let Ok(image) = screen.capture() {
-                    let path = "screenshot.png";
-                    image.save(path).unwrap();
-                    bot.send_message(msg.chat.id, format!("📸 Screenshot saved: {}", path)).await?;
+                    let timestamp = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap()
+                        .as_secs();
+                    let path = format!("screenshot_{}.png", timestamp);
+                    
+                    if image.save(&path).is_ok() {
+                        // Send the screenshot file to Telegram
+                        let file = InputFile::file(Path::new(&path));
+                        if let Err(e) = bot.send_photo(msg.chat.id, file)
+                            .caption("Screenshot captured")
+                            .await {
+                            bot.send_message(msg.chat.id, format!("Failed to send screenshot: {}", e)).await?;
+                        }
+                        
+                        // Clean up the temporary file
+                        let _ = std::fs::remove_file(&path);
+                    } else {
+                        bot.send_message(msg.chat.id, "Failed to save screenshot").await?;
+                    }
                 } else {
-                    bot.send_message(msg.chat.id, "❌ Failed to capture screenshot").await?;
+                    bot.send_message(msg.chat.id, "Failed to capture screenshot").await?;
                 }
             } else {
-                bot.send_message(msg.chat.id, "❌ No screen found").await?;
+                bot.send_message(msg.chat.id, "No screen found").await?;
             }
         }
         Command::Ls(path) => {
