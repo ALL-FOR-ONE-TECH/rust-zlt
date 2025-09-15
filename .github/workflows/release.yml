@@ -278,6 +278,8 @@ jobs:
           choco install nasm
           # Install Perl for OpenSSL
           choco install strawberryperl
+          # Install CMake (latest version)
+          choco install cmake --installargs 'ADD_CMAKE_TO_PATH=System'
 
       - name: Set environment variables
         run: |
@@ -285,15 +287,34 @@ jobs:
           echo "OPENSSL_LIB_DIR=C:\Program Files\OpenSSL-Win64\lib" >> $env:GITHUB_ENV
           echo "OPENSSL_INCLUDE_DIR=C:\Program Files\OpenSSL-Win64\include" >> $env:GITHUB_ENV
           echo "PKG_CONFIG_PATH=C:\ProgramData\chocolatey\lib\pkgconfiglite\tools\pkg-config\bin" >> $env:GITHUB_ENV
-          echo "VCPKG_ROOT=C:\vcpkg" >> $env:GITHUB_ENV
-          echo "CMAKE_TOOLCHAIN_FILE=C:\vcpkg\scripts\buildsystems\vcpkg.cmake" >> $env:GITHUB_ENV
+          # Disable VCPKG for cross-compilation to avoid CMake conflicts
+          # echo "VCPKG_ROOT=C:\vcpkg" >> $env:GITHUB_ENV
+          # echo "CMAKE_TOOLCHAIN_FILE=C:\vcpkg\scripts\buildsystems\vcpkg.cmake" >> $env:GITHUB_ENV
+          # Set CMake policy for aws-lc-sys compatibility
+          echo "CMAKE_POLICY_DEFAULT_CMP0091=NEW" >> $env:GITHUB_ENV
 
       - name: Build
         env:
           RUSTFLAGS: "-C target-feature=+crt-static"
+          # Force use of system OpenSSL instead of aws-lc for cross-compilation
+          OPENSSL_STATIC: "1"
+          OPENSSL_NO_VENDOR: "1"
+          # Disable aws-lc-sys for cross-compilation
+          CARGO_CFG_TARGET_FEATURE: ""
+        shell: pwsh
         run: |
           # Add Rust target if not already installed
           rustup target add ${{ matrix.target }}
+          
+          # For aarch64 Windows, we need to work around aws-lc-sys cross-compilation issues
+          if ("${{ matrix.target }}" -eq "aarch64-pc-windows-msvc") {
+            # Temporarily replace problematic crypto dependencies in Cargo.toml
+            $cargoContent = Get-Content "Cargo.toml" -Raw
+            $cargoContent = $cargoContent -replace 'chacha20poly1305 = "0.10.1"', 'chacha20poly1305 = { version = "0.10.1", default-features = false }'
+            $cargoContent = $cargoContent -replace 'ed25519-dalek = "2.1.0"', 'ed25519-dalek = { version = "2.1.0", default-features = false, features = ["std"] }'
+            Set-Content "Cargo.toml" $cargoContent
+          }
+          
           # Build with static linking for better compatibility
           cargo build --release --target ${{ matrix.target }}
 
