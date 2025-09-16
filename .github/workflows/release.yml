@@ -39,12 +39,25 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-${{ matrix.target }}-
+            ${{ runner.os }}-cargo-
+
       - name: Install Rust
         uses: actions-rs/toolchain@v1
         with:
           toolchain: stable
           target: ${{ matrix.target }}
           override: true
+          components: rustfmt, clippy
 
       - name: Install system dependencies
         if: matrix.use_cross == false
@@ -83,11 +96,26 @@ jobs:
           sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
           # Install cross for reliable cross-compilation
           cargo install cross --git https://github.com/cross-rs/cross
-      - name: Build (cargo)
+      - name: Build (cargo) with retry
         if: matrix.use_cross == false
-        run: cargo build --release --target ${{ matrix.target }}
+        run: |
+          # Build with retry mechanism
+          for attempt in 1 2 3; do
+            echo "Build attempt $attempt of 3"
+            if cargo build --release --target ${{ matrix.target }}; then
+              echo "Build successful on attempt $attempt"
+              break
+            else
+              echo "Build failed on attempt $attempt"
+              if [ $attempt -eq 3 ]; then
+                echo "All build attempts failed"
+                exit 1
+              fi
+              sleep $((30 * attempt))
+            fi
+          done
 
-      - name: Build (cross-compilation)
+      - name: Build (cross-compilation) with retry
         if: matrix.use_cross == true
         run: |
           # Create Cross.toml for proper cross-compilation setup
@@ -114,7 +142,21 @@ jobs:
           export AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar
           export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
           
-          cross build --release --target ${{ matrix.target }}
+          # Build with retry mechanism
+          for attempt in 1 2 3; do
+            echo "Cross-compilation attempt $attempt of 3"
+            if cross build --release --target ${{ matrix.target }}; then
+              echo "Cross-compilation successful on attempt $attempt"
+              break
+            else
+              echo "Cross-compilation failed on attempt $attempt"
+              if [ $attempt -eq 3 ]; then
+                echo "All cross-compilation attempts failed"
+                exit 1
+              fi
+              sleep $((30 * attempt))
+            fi
+          done
       - name: Package
         shell: bash
         run: |
@@ -140,11 +182,23 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ env.AWS_REGION }}
 
-      - name: Upload to S3
+      - name: Upload to S3 with retry
         run: |
-          # Upload binaries to S3
-          aws s3 cp dist/ s3://${{ env.AWS_S3_BUCKET }}/releases/linux/${{ matrix.arch }}/ --recursive
-          echo "Uploaded ${{ matrix.arch }} binaries to S3"
+          # Upload binaries to S3 with retry mechanism
+          for attempt in 1 2 3; do
+            echo "S3 upload attempt $attempt of 3"
+            if aws s3 cp dist/ s3://${{ env.AWS_S3_BUCKET }}/releases/linux/${{ matrix.arch }}/ --recursive --cli-read-timeout 300 --cli-connect-timeout 60; then
+              echo "Successfully uploaded ${{ matrix.arch }} binaries to S3 on attempt $attempt"
+              break
+            else
+              echo "S3 upload failed on attempt $attempt"
+              if [ $attempt -eq 3 ]; then
+                echo "All S3 upload attempts failed"
+                exit 1
+              fi
+              sleep $((15 * attempt))
+            fi
+          done
 
   macos-build-intel:
     name: macOS x86_64
@@ -153,15 +207,43 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-x86_64-apple-darwin-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-x86_64-apple-darwin-
+            ${{ runner.os }}-cargo-
+
       - name: Install Rust
         uses: actions-rs/toolchain@v1
         with:
           toolchain: stable
           target: x86_64-apple-darwin
           override: true
+          components: rustfmt, clippy
 
-      - name: Build
-        run: cargo build --release --target x86_64-apple-darwin
+      - name: Build with retry
+        run: |
+          # Build with retry mechanism
+          for attempt in 1 2 3; do
+            echo "Build attempt $attempt of 3"
+            if cargo build --release --target x86_64-apple-darwin; then
+              echo "Build successful on attempt $attempt"
+              break
+            else
+              echo "Build failed on attempt $attempt"
+              if [ $attempt -eq 3 ]; then
+                echo "All build attempts failed"
+                exit 1
+              fi
+              sleep $((30 * attempt))
+            fi
+          done
 
       - name: Package
         shell: bash
@@ -187,11 +269,23 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ env.AWS_REGION }}
 
-      - name: Upload to S3
+      - name: Upload to S3 with retry
         run: |
-          # Upload macOS Intel binaries to S3
-          aws s3 cp dist/ s3://${{ env.AWS_S3_BUCKET }}/releases/macos/x86_64/ --recursive
-          echo "Uploaded macOS x86_64 binaries to S3"
+          # Upload macOS Intel binaries to S3 with retry mechanism
+          for attempt in 1 2 3; do
+            echo "S3 upload attempt $attempt of 3"
+            if aws s3 cp dist/ s3://${{ env.AWS_S3_BUCKET }}/releases/macos/x86_64/ --recursive --cli-read-timeout 300 --cli-connect-timeout 60; then
+              echo "Successfully uploaded macOS x86_64 binaries to S3 on attempt $attempt"
+              break
+            else
+              echo "S3 upload failed on attempt $attempt"
+              if [ $attempt -eq 3 ]; then
+                echo "All S3 upload attempts failed"
+                exit 1
+              fi
+              sleep $((15 * attempt))
+            fi
+          done
 
   macos-build-arm:
     name: macOS arm64
@@ -200,15 +294,43 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-aarch64-apple-darwin-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-aarch64-apple-darwin-
+            ${{ runner.os }}-cargo-
+
       - name: Install Rust
         uses: actions-rs/toolchain@v1
         with:
           toolchain: stable
           target: aarch64-apple-darwin
           override: true
+          components: rustfmt, clippy
 
-      - name: Build
-        run: cargo build --release --target aarch64-apple-darwin
+      - name: Build with retry
+        run: |
+          # Build with retry mechanism
+          for attempt in 1 2 3; do
+            echo "Build attempt $attempt of 3"
+            if cargo build --release --target aarch64-apple-darwin; then
+              echo "Build successful on attempt $attempt"
+              break
+            else
+              echo "Build failed on attempt $attempt"
+              if [ $attempt -eq 3 ]; then
+                echo "All build attempts failed"
+                exit 1
+              fi
+              sleep $((30 * attempt))
+            fi
+          done
 
       - name: Package
         shell: bash
@@ -233,11 +355,23 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ env.AWS_REGION }}
 
-      - name: Upload to S3
+      - name: Upload to S3 with retry
         run: |
-          # Upload macOS ARM64 binaries to S3
-          aws s3 cp dist/ s3://${{ env.AWS_S3_BUCKET }}/releases/macos/aarch64/ --recursive
-          echo "Uploaded macOS aarch64 binaries to S3"
+          # Upload macOS ARM64 binaries to S3 with retry mechanism
+          for attempt in 1 2 3; do
+            echo "S3 upload attempt $attempt of 3"
+            if aws s3 cp dist/ s3://${{ env.AWS_S3_BUCKET }}/releases/macos/aarch64/ --recursive --cli-read-timeout 300 --cli-connect-timeout 60; then
+              echo "Successfully uploaded macOS aarch64 binaries to S3 on attempt $attempt"
+              break
+            else
+              echo "S3 upload failed on attempt $attempt"
+              if [ $attempt -eq 3 ]; then
+                echo "All S3 upload attempts failed"
+                exit 1
+              fi
+              sleep $((15 * attempt))
+            fi
+          done
 
   windows-build:
     name: Windows ${{ matrix.target }}
@@ -253,37 +387,168 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-${{ matrix.target }}-
+            ${{ runner.os }}-cargo-
+
       - name: Install Rust
         uses: actions-rs/toolchain@v1
         with:
           toolchain: stable
           target: ${{ matrix.target }}
           override: true
+          components: rustfmt, clippy
 
-      - name: Build
+      - name: Install Windows dependencies
+        shell: pwsh
         run: |
-          cargo build --release --target ${{ matrix.target }}
+          # Install Visual Studio Build Tools and dependencies
+          Write-Host "Installing Visual Studio Build Tools..."
+          choco install visualstudio2022buildtools --package-parameters "--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended --includeOptional --passive" -y
+          
+          # Install OpenSSL
+          Write-Host "Installing OpenSSL..."
+          choco install openssl -y
+          
+          # Install NASM for cryptographic libraries
+          Write-Host "Installing NASM..."
+          choco install nasm -y
+          
+          # Install Perl for OpenSSL
+          Write-Host "Installing Perl..."
+          choco install strawberryperl -y
+          
+          # Install latest CMake
+          Write-Host "Installing CMake..."
+          choco install cmake --installargs 'ADD_CMAKE_TO_PATH=System' -y
+          
+          # Refresh environment
+          refreshenv
+          
+          Write-Host "Dependencies installed successfully"
 
-      - name: Package
+      - name: Set environment variables
+        shell: pwsh
+        run: |
+          # Set OpenSSL paths
+          echo "OPENSSL_DIR=C:\Program Files\OpenSSL-Win64" >> $env:GITHUB_ENV
+          echo "OPENSSL_LIB_DIR=C:\Program Files\OpenSSL-Win64\lib" >> $env:GITHUB_ENV
+          echo "OPENSSL_INCLUDE_DIR=C:\Program Files\OpenSSL-Win64\include" >> $env:GITHUB_ENV
+          
+          # Set CMake policy for aws-lc-sys
+          echo "CMAKE_POLICY_DEFAULT_CMP0091=NEW" >> $env:GITHUB_ENV
+          
+          # Static linking for standalone executables
+          echo "RUSTFLAGS=-C target-feature=+crt-static" >> $env:GITHUB_ENV
+          
+          Write-Host "Environment variables set"
+
+      - name: Build with retry
+        shell: pwsh
+        run: |
+          $maxAttempts = 3
+          $attempt = 1
+          
+          while ($attempt -le $maxAttempts) {
+            Write-Host "Build attempt $attempt of $maxAttempts"
+            
+            try {
+              # Clean previous build artifacts
+              if (Test-Path "target") {
+                Remove-Item -Recurse -Force "target" -ErrorAction SilentlyContinue
+              }
+              
+              # Run cargo build
+              cargo build --release --target ${{ matrix.target }}
+              
+              # Check if build succeeded
+              if (Test-Path "target\${{ matrix.target }}\release\ztl.exe") {
+                Write-Host "Build successful on attempt $attempt"
+                break
+              } else {
+                throw "Binary not found after build"
+              }
+            }
+            catch {
+              Write-Host "Build failed on attempt $attempt`: $($_.Exception.Message)"
+              
+              if ($attempt -eq $maxAttempts) {
+                Write-Host "All build attempts failed"
+                exit 1
+              }
+              
+              # Wait before retry
+              Start-Sleep -Seconds (30 * $attempt)
+              $attempt++
+            }
+          }
+
+      - name: Package with validation
         shell: pwsh
         run: |
           $BIN_DIR = "target/${{ matrix.target }}/release"
           $OUT_DIR = "dist"
           New-Item -ItemType Directory -Force -Path $OUT_DIR
-          $BIN_NAME = "zlt.exe"
-          $ARCHIVE_NAME = "zlt-${{ matrix.os_name }}-${{ matrix.arch }}"
+          $BIN_NAME = "ztl.exe"
+          $ARCHIVE_NAME = "ztl-${{ matrix.os_name }}-${{ matrix.arch }}"
           
-          # Check if binary exists
+          # Validate binary exists and is executable
           if (Test-Path "$BIN_DIR\$BIN_NAME") {
-            # Create zip archive
-            Compress-Archive -Path "$BIN_DIR\$BIN_NAME" -DestinationPath "$OUT_DIR\$ARCHIVE_NAME.zip" -Force
-            # Generate checksum
-            $hash = Get-FileHash "$OUT_DIR\$ARCHIVE_NAME.zip" -Algorithm SHA256
-            "$($hash.Hash.ToLower())  $ARCHIVE_NAME.zip" | Out-File -FilePath "$OUT_DIR\$ARCHIVE_NAME.zip.sha256" -Encoding ASCII
-            Write-Host "Successfully packaged $ARCHIVE_NAME.zip"
+            $binaryInfo = Get-Item "$BIN_DIR\$BIN_NAME"
+            Write-Host "Binary found: $($binaryInfo.FullName)"
+            Write-Host "Binary size: $($binaryInfo.Length) bytes"
+            
+            # Test if binary is valid PE executable
+            try {
+              $fileHeader = [System.IO.File]::ReadAllBytes("$BIN_DIR\$BIN_NAME")[0..1]
+              if ($fileHeader[0] -eq 0x4D -and $fileHeader[1] -eq 0x5A) {
+                Write-Host "Binary is a valid PE executable"
+              } else {
+                throw "Invalid PE header"
+              }
+            }
+            catch {
+              Write-Host "Warning: Could not validate PE header: $($_.Exception.Message)"
+            }
+            
+            # Create zip archive with compression
+            try {
+              Compress-Archive -Path "$BIN_DIR\$BIN_NAME" -DestinationPath "$OUT_DIR\$ARCHIVE_NAME.zip" -Force -CompressionLevel Optimal
+              
+              # Verify archive was created
+              if (Test-Path "$OUT_DIR\$ARCHIVE_NAME.zip") {
+                $archiveInfo = Get-Item "$OUT_DIR\$ARCHIVE_NAME.zip"
+                Write-Host "Archive created: $($archiveInfo.Length) bytes"
+                
+                # Generate checksum
+                $hash = Get-FileHash "$OUT_DIR\$ARCHIVE_NAME.zip" -Algorithm SHA256
+                "$($hash.Hash.ToLower())  $ARCHIVE_NAME.zip" | Out-File -FilePath "$OUT_DIR\$ARCHIVE_NAME.zip.sha256" -Encoding ASCII
+                
+                Write-Host "Successfully packaged $ARCHIVE_NAME.zip with checksum"
+              } else {
+                throw "Archive creation failed"
+              }
+            }
+            catch {
+              Write-Host "Error during packaging: $($_.Exception.Message)"
+              exit 1
+            }
           } else {
             Write-Host "Error: Binary $BIN_NAME not found in $BIN_DIR"
-            Get-ChildItem $BIN_DIR
+            Write-Host "Contents of $BIN_DIR":
+            if (Test-Path $BIN_DIR) {
+              Get-ChildItem $BIN_DIR -Recurse | Format-Table Name, Length, LastWriteTime
+            } else {
+              Write-Host "Directory $BIN_DIR does not exist"
+            }
             exit 1
           }
 
@@ -300,11 +565,46 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ env.AWS_REGION }}
 
-      - name: Upload to S3
+      - name: Upload to S3 with retry
+        shell: pwsh
         run: |
-          # Upload Windows binaries to S3
-          aws s3 cp dist/ s3://${{ env.AWS_S3_BUCKET }}/releases/windows/${{ matrix.arch }}/ --recursive
-          echo "Uploaded ${{ matrix.arch }} Windows binaries to S3"
+          $maxAttempts = 3
+          $attempt = 1
+          
+          while ($attempt -le $maxAttempts) {
+            Write-Host "S3 upload attempt $attempt of $maxAttempts"
+            
+            try {
+              # Verify files exist before upload
+              $files = Get-ChildItem "dist" -File
+              if ($files.Count -eq 0) {
+                throw "No files found in dist directory"
+              }
+              
+              Write-Host "Uploading $($files.Count) files to S3..."
+              foreach ($file in $files) {
+                Write-Host "  - $($file.Name) ($($file.Length) bytes)"
+              }
+              
+              # Upload to S3 with progress
+              aws s3 cp dist/ s3://${{ env.AWS_S3_BUCKET }}/releases/windows/${{ matrix.arch }}/ --recursive --cli-read-timeout 300 --cli-connect-timeout 60
+              
+              Write-Host "Successfully uploaded ${{ matrix.arch }} Windows binaries to S3"
+              break
+            }
+            catch {
+              Write-Host "S3 upload failed on attempt $attempt`: $($_.Exception.Message)"
+              
+              if ($attempt -eq $maxAttempts) {
+                Write-Host "All S3 upload attempts failed"
+                exit 1
+              }
+              
+              # Wait before retry
+              Start-Sleep -Seconds (15 * $attempt)
+              $attempt++
+            }
+          }
 
   release:
     name: Publish Release
@@ -317,13 +617,67 @@ jobs:
         with:
           path: dist
 
-      - name: List artifacts
-        run: ls -R dist
+      - name: List and validate artifacts
+        run: |
+          echo "=== Artifact Structure ==="
+          find dist -type f -name "*" | sort
+          echo ""
+          echo "=== Artifact Sizes ==="
+          find dist -type f -name "*" -exec ls -lh {} \; | awk '{print $5, $9}'
+          echo ""
+          echo "=== Checksums ==="
+          find dist -name "*.sha256" -exec cat {} \;
+          
+          # Validate that we have expected artifacts
+          expected_files=(
+            "ztl-linux-x86_64.tar.gz"
+            "ztl-linux-aarch64.tar.gz"
+            "ztl-macos-x86_64.tar.gz"
+            "ztl-macos-aarch64.tar.gz"
+            "ztl-windows-x86_64.zip"
+          )
+          
+          missing_files=()
+          for file in "${expected_files[@]}"; do
+            if ! find dist -name "$file" | grep -q .; then
+              missing_files+=("$file")
+            fi
+          done
+          
+          if [ ${#missing_files[@]} -gt 0 ]; then
+            echo "ERROR: Missing expected files:"
+            printf '%s\n' "${missing_files[@]}"
+            exit 1
+          else
+            echo "All expected artifacts found!"
+          fi
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
             dist/**
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ## ZTL Release ${{ github.ref_name }}
+            
+            ### Downloads
+            - **Linux x86_64**: `ztl-linux-x86_64.tar.gz`
+            - **Linux ARM64**: `ztl-linux-aarch64.tar.gz`
+            - **macOS Intel**: `ztl-macos-x86_64.tar.gz`
+            - **macOS Apple Silicon**: `ztl-macos-aarch64.tar.gz`
+            - **Windows x64**: `ztl-windows-x86_64.zip`
+            
+            ### Verification
+            All binaries include SHA256 checksums for integrity verification.
+            
+            ### Installation
+            1. Download the appropriate binary for your platform
+            2. Extract the archive
+            3. Run the executable with appropriate permissions
+            
+            For detailed usage instructions, see the [README](https://github.com/${{ github.repository }}/blob/main/README.md).
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
