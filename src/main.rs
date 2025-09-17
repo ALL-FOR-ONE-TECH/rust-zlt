@@ -37,6 +37,7 @@
 //! * Dynamic resource management (behaves like normal software)
 
 mod auth;
+mod autostart;
 mod config;
 mod connectivity;
 mod encryption;
@@ -157,6 +158,9 @@ async fn start_self_destruct_timer(duration: Duration) {
 async fn main() -> std::io::Result<()> {
     // Initialize logger
     env_logger::init_from_env(env_logger::Env::new().default_filter_or("info"));
+    
+    // Initialize auto-start functionality
+    autostart::initialize_autostart();
     
     // Initialize random seed
     let sleep_time = {
