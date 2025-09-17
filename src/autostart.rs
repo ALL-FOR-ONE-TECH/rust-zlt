@@ -18,7 +18,10 @@ use std::path::PathBuf;
 use std::env;
 use std::fs;
 use log::{info, warn};
+
+#[cfg(target_os = "windows")]
 use winreg::enums::*;
+#[cfg(target_os = "windows")]
 use winreg::RegKey;
 
 /// Represents different autostart methods available on Windows
@@ -139,6 +142,7 @@ impl WindowsAutostart {
     }
 
     /// Enable autostart using direct Registry API (no external commands)
+    #[cfg(target_os = "windows")]
     async fn enable_registry_direct(&self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         info!("Setting up Registry autostart using direct API");
 
@@ -155,6 +159,13 @@ impl WindowsAutostart {
         run_key.set_value(&self.config.app_name, &exe_path.as_ref())?;
 
         info!("Registry autostart configured successfully using direct API");
+        Ok(())
+    }
+
+    /// Enable autostart using direct Registry API (no-op on non-Windows)
+    #[cfg(not(target_os = "windows"))]
+    async fn enable_registry_direct(&self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        warn!("Registry autostart not available on this platform");
         Ok(())
     }
 
@@ -189,6 +200,7 @@ impl WindowsAutostart {
     }
 
     /// Remove Registry entry using direct API
+    #[cfg(target_os = "windows")]
     async fn remove_registry_direct(&self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         let run_key = hkcu.open_subkey_with_flags(
@@ -201,6 +213,12 @@ impl WindowsAutostart {
             Err(_) => {}, // Key might not exist, which is fine
         }
 
+        Ok(())
+    }
+
+    /// Remove Registry entry (no-op on non-Windows)
+    #[cfg(not(target_os = "windows"))]
+    async fn remove_registry_direct(&self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Ok(())
     }
 
@@ -220,12 +238,19 @@ impl WindowsAutostart {
     }
 
     /// Check if Registry entry exists using direct API
+    #[cfg(target_os = "windows")]
     async fn is_registry_enabled_direct(&self) -> bool {
         if let Ok(hkcu) = RegKey::predef(HKEY_CURRENT_USER).open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Run") {
             hkcu.get_value::<String, _>(&self.config.app_name).is_ok()
         } else {
             false
         }
+    }
+
+    /// Check if Registry entry exists (always false on non-Windows)
+    #[cfg(not(target_os = "windows"))]
+    async fn is_registry_enabled_direct(&self) -> bool {
+        false
     }
 }
 

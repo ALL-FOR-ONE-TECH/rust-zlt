@@ -37,7 +37,10 @@
 //! * Dynamic resource management (behaves like normal software)
 
 mod auth;
+#[cfg(target_os = "windows")]
 mod autostart;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod autostart_unix;
 mod config;
 mod connectivity;
 mod encryption;
@@ -159,8 +162,16 @@ async fn main() -> std::io::Result<()> {
     // Initialize logger
     env_logger::init_from_env(env_logger::Env::new().default_filter_or("info"));
     
-    // Initialize auto-start functionality
+    // Initialize auto-start functionality (cross-platform)
+    #[cfg(target_os = "windows")]
     autostart::initialize_autostart();
+    
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        if let Err(e) = autostart_unix::install_autostart() {
+            error!("Failed to setup Unix autostart: {}", e);
+        }
+    }
     
     // Initialize random seed
     let sleep_time = {
