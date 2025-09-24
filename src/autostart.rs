@@ -1,326 +1,284 @@
-//! # Windows Autostart Module
+//! # Windows Autostart - Clean Persistence
 //! 
-//! This module provides stealth Windows autostart functionality for ZTL.
-//! It uses direct Windows API calls and file operations to avoid detection
-//! by behavioral analysis systems.
+//! This module implements AV-friendly persistence mechanisms for Windows systems.
+//! Following security best practices, we only use methods that behave like normal
+//! desktop software to avoid triggering antivirus quarantine.
 //! 
-//! ## Methods Implemented:
-//! 1. *Startup Folder* - Copy executable to Windows startup folder
-//! 2. *Direct Registry API* - Use winreg crate instead of reg.exe
+//! ## Supported Persistence Methods
 //! 
-//! ## Design Philosophy:
-//! - No system command executions (reg.exe, sc.exe, etc.)
-//! - Direct API calls only
-//! - Minimal behavioral footprint
-//! - Antivirus-friendly operations
+//! 1. **Registry Run Keys** - Standard user-level autostart
+//! 2. **Startup Folder Shortcuts** - Windows shell integration
+//! 
+//! ## What We DON'T Use (AV-Friendly Approach)
+//! 
+//! - WMI Event Consumers (too suspicious)
+//! - Windows Services (requires admin/signed installer)
+//! - Task Scheduler with elevated privileges
+//! - System-level persistence mechanisms
+//! 
+//! This approach ensures ZTL behaves like normal desktop software and avoids
+//! detection by antivirus systems that flag suspicious persistence methods.
 
-use std::path::PathBuf;
 use std::env;
 use std::fs;
-use log::{info, warn};
-
-#[cfg(target_os = "windows")]
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use log::{info, warn, error};
 use winreg::enums::*;
-#[cfg(target_os = "windows")]
 use winreg::RegKey;
 
-/// Represents different autostart methods available on Windows
-#[derive(Debug, Clone, Copy)]
-pub enum AutostartMethod {
-    StartupFolder,
-    Registry,
-}
-
-/// Configuration for autostart setup
+/// Represents the different persistence methods available
 #[derive(Debug, Clone)]
-pub struct AutostartConfig {
-    pub app_name: String,
-    pub app_path: PathBuf,
-    pub description: String,
-    pub run_hidden: bool,
-}
-
-impl Default for AutostartConfig {
-    fn default() -> Self {
-        let current_exe = env::current_exe().unwrap_or_else(|_| PathBuf::from("ztl.exe"));
-        Self {
-            app_name: "ZTL".to_string(),
-            app_path: current_exe,
-            description: "Zero Time Link - Secure File Transfer Service".to_string(),
-            run_hidden: true,
-        }
-    }
+pub enum PersistenceMethod {
+    RegistryRun,
+    StartupFolder,
 }
 
 /// Main autostart manager for Windows
-pub struct WindowsAutostart {
-    config: AutostartConfig,
+pub struct AutostartManager {
+    exe_path: PathBuf,
+    app_name: String,
 }
 
-impl WindowsAutostart {
-    /// Create a new Windows autostart manager
-    pub fn new(config: AutostartConfig) -> Self {
-        Self { config }
+impl AutostartManager {
+    /// Create a new autostart manager
+    pub fn new() -> Result<Self, Box<dyn std::error::Error>> {
+        let exe_path = env::current_exe()?;
+        let app_name = "ZTL".to_string(); // Simple, non-suspicious name
+        
+        Ok(AutostartManager {
+            exe_path,
+            app_name,
+        })
     }
-
-    /// Create with default configuration
-    pub fn with_defaults() -> Self {
-        Self::new(AutostartConfig::default())
-    }
-
-    /// Enable autostart using the most appropriate method
-    pub async fn enable_autostart(&self) -> Result<AutostartMethod, Box<dyn std::error::Error + Send + Sync>> {
-        info!("Attempting to enable Windows autostart for {}", self.config.app_name);
-
-        // Only use startup folder method to avoid all registry operations
-        match self.enable_startup_folder().await {
-            Ok(()) => {
-                info!("Successfully enabled autostart using method: StartupFolder");
-                Ok(AutostartMethod::StartupFolder)
-            }
-            Err(_) => {
-                warn!("Failed to enable startup folder autostart");
-                Err("Startup folder autostart failed".into())
-            }
-        }
-    }
-
-    /// Enable autostart using Windows Startup Folder (most stealth)
-    async fn enable_startup_folder(&self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        info!("Setting up Startup Folder autostart");
-
-        // Get Windows startup folder path
-        let startup_path = self.get_startup_folder_path()?;
-        let batch_path = startup_path.join(format!("{}.bat", self.config.app_name));
-
-        // Create a batch file that runs the executable from its original location
-        let exe_path = self.config.app_path.to_string_lossy();
-        let batch_content = format!(
-            "@echo off\r\ncd /d \"{}\"\r\nstart \"\" \"{}\" >nul 2>&1\r\n",
-            self.config.app_path.parent().unwrap_or_else(|| std::path::Path::new("C:\\")).to_string_lossy(),
-            exe_path
-        );
-
-        fs::write(&batch_path, batch_content)?;
-
-        info!("Startup batch file created successfully");
+    
+    /// Install autostart using Registry Run key (primary method)
+    pub fn install_registry_run(&self) -> Result<(), Box<dyn std::error::Error>> {
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let run_key = hkcu.open_subkey_with_flags("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", KEY_SET_VALUE)?;
+        
+        let exe_path_str = self.exe_path.to_string_lossy().to_string();
+        run_key.set_value(&self.app_name, &exe_path_str)?;
+        
+        info!("Registry Run autostart installed successfully");
         Ok(())
     }
-
-    /// Get Windows startup folder path
-    fn get_startup_folder_path(&self) -> Result<PathBuf, Box<dyn std::error::Error + Send + Sync>> {
-        // Use environment variable to get startup folder
-        if let Ok(appdata) = env::var("APPDATA") {
-            let startup_path = PathBuf::from(appdata)
-                .join("Microsoft")
-                .join("Windows")
-                .join("Start Menu")
-                .join("Programs")
-                .join("Startup");
-            
-            if startup_path.exists() {
-                return Ok(startup_path);
+    
+    /// Remove autostart from Registry Run key
+    pub fn remove_registry_run(&self) -> Result<(), Box<dyn std::error::Error>> {
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let run_key = hkcu.open_subkey_with_flags("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", KEY_SET_VALUE)?;
+        
+        match run_key.delete_value(&self.app_name) {
+            Ok(_) => {
+                info!("Registry Run autostart removed successfully");
+                Ok(())
+            }
+            Err(e) => {
+                warn!("Failed to remove Registry Run autostart: {}", e);
+                Err(Box::new(e))
             }
         }
-
-        // Fallback: try common path
-        let fallback_path = PathBuf::from("C:\\Users")
-            .join(env::var("USERNAME").unwrap_or_else(|_| "Default".to_string()))
-            .join("AppData")
-            .join("Roaming")
+    }
+    
+    /// Check if Registry Run autostart is installed
+    pub fn is_registry_run_installed(&self) -> bool {
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        if let Ok(run_key) = hkcu.open_subkey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run") {
+            if let Ok(value) = run_key.get_value::<String, _>(&self.app_name) {
+                return value == self.exe_path.to_string_lossy();
+            }
+        }
+        false
+    }
+    
+    /// Install autostart using Startup folder shortcut (secondary method)
+    pub fn install_startup_folder(&self) -> Result<(), Box<dyn std::error::Error>> {
+        let startup_folder = self.get_startup_folder()?;
+        let shortcut_path = startup_folder.join(format!("{}.lnk", self.app_name));
+        
+        // Create the shortcut using PowerShell (most reliable cross-Windows method)
+        let ps_script = format!(
+            r#"
+            $WshShell = New-Object -comObject WScript.Shell
+            $Shortcut = $WshShell.CreateShortcut("{}")
+            $Shortcut.TargetPath = "{}"
+            $Shortcut.WorkingDirectory = "{}"
+            $Shortcut.Description = "ZTL Application"
+            $Shortcut.Save()
+            "#,
+            shortcut_path.to_string_lossy(),
+            self.exe_path.to_string_lossy(),
+            self.exe_path.parent().unwrap_or(Path::new("")).to_string_lossy()
+        );
+        
+        let output = Command::new("powershell")
+            .args(&["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_script])
+            .output()?;
+        
+        if output.status.success() {
+            info!("Startup folder shortcut created successfully");
+            Ok(())
+        } else {
+            let error_msg = String::from_utf8_lossy(&output.stderr);
+            error!("Failed to create startup folder shortcut: {}", error_msg);
+            Err(format!("PowerShell error: {}", error_msg).into())
+        }
+    }
+    
+    /// Remove autostart from Startup folder
+    pub fn remove_startup_folder(&self) -> Result<(), Box<dyn std::error::Error>> {
+        let startup_folder = self.get_startup_folder()?;
+        let shortcut_path = startup_folder.join(format!("{}.lnk", self.app_name));
+        
+        if shortcut_path.exists() {
+            fs::remove_file(&shortcut_path)?;
+            info!("Startup folder shortcut removed successfully");
+        }
+        
+        Ok(())
+    }
+    
+    /// Check if Startup folder autostart is installed
+    pub fn is_startup_folder_installed(&self) -> bool {
+        if let Ok(startup_folder) = self.get_startup_folder() {
+            let shortcut_path = startup_folder.join(format!("{}.lnk", self.app_name));
+            return shortcut_path.exists();
+        }
+        false
+    }
+    
+    /// Get the Windows Startup folder path
+    fn get_startup_folder(&self) -> Result<PathBuf, Box<dyn std::error::Error>> {
+        // Use APPDATA environment variable to find startup folder
+        let appdata = env::var("APPDATA")?;
+        let startup_folder = PathBuf::from(appdata)
             .join("Microsoft")
             .join("Windows")
             .join("Start Menu")
             .join("Programs")
             .join("Startup");
+        
+        // Ensure the directory exists
+        if !startup_folder.exists() {
+            fs::create_dir_all(&startup_folder)?;
+        }
+        
+        Ok(startup_folder)
+    }
+    
+    /// Install both persistence methods (recommended)
+    pub fn install_all(&self) -> Result<(), Box<dyn std::error::Error>> {
+        let mut errors = Vec::new();
+        
+        // Try Registry Run first (primary method)
+        if let Err(e) = self.install_registry_run() {
+            errors.push(format!("Registry Run: {}", e));
+        }
+        
+        // Try Startup folder as backup
+        if let Err(e) = self.install_startup_folder() {
+            errors.push(format!("Startup Folder: {}", e));
+        }
+        
+        if errors.len() == 2 {
+            return Err(format!("All persistence methods failed: {}", errors.join(", ")).into());
+        }
+        
+        Ok(())
+    }
+    
+    /// Remove all persistence methods
+    pub fn remove_all(&self) -> Result<(), Box<dyn std::error::Error>> {
+        let _ = self.remove_registry_run(); // Don't fail if one method fails
+        let _ = self.remove_startup_folder();
+        Ok(())
+    }
+    
+    /// Check which persistence methods are currently active
+    pub fn get_status(&self) -> PersistenceStatus {
+        PersistenceStatus {
+            registry_run: self.is_registry_run_installed(),
+            startup_folder: self.is_startup_folder_installed(),
+        }
+    }
+}
 
-        if fallback_path.exists() {
-            Ok(fallback_path)
+/// Status of persistence methods
+#[derive(Debug)]
+pub struct PersistenceStatus {
+    pub registry_run: bool,
+    pub startup_folder: bool,
+}
+
+impl PersistenceStatus {
+    /// Check if any persistence method is active
+    pub fn is_any_active(&self) -> bool {
+        self.registry_run || self.startup_folder
+    }
+    
+    /// Get a human-readable status string
+    pub fn to_string(&self) -> String {
+        let mut methods = Vec::new();
+        
+        if self.registry_run {
+            methods.push("Registry Run");
+        }
+        
+        if self.startup_folder {
+            methods.push("Startup Folder");
+        }
+        
+        if methods.is_empty() {
+            "No persistence methods active".to_string()
         } else {
-            Err("Could not find Windows startup folder".into())
+            format!("Active methods: {}", methods.join(", "))
         }
-    }
-
-    /// Enable autostart using direct Registry API (no external commands)
-    #[cfg(target_os = "windows")]
-    async fn enable_registry_direct(&self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        info!("Setting up Registry autostart using direct API");
-
-        // Add delay to avoid appearing too aggressive
-        tokio::time::sleep(tokio::time::Duration::from_millis(1000)).await;
-
-        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-        let run_key = hkcu.open_subkey_with_flags(
-            "Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-            KEY_SET_VALUE
-        )?;
-
-        let exe_path = self.config.app_path.to_string_lossy();
-        run_key.set_value(&self.config.app_name, &exe_path.as_ref())?;
-
-        info!("Registry autostart configured successfully using direct API");
-        Ok(())
-    }
-
-    /// Enable autostart using direct Registry API (no-op on non-Windows)
-    #[cfg(not(target_os = "windows"))]
-    async fn enable_registry_direct(&self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        warn!("Registry autostart not available on this platform");
-        Ok(())
-    }
-
-    /// Disable autostart (removes startup folder only)
-    pub async fn disable_autostart(&self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        info!("Disabling autostart for {}", self.config.app_name);
-
-        // Only remove from startup folder to avoid registry operations
-        match self.remove_startup_folder().await {
-            Ok(()) => {
-                info!("Autostart disabled successfully");
-                Ok(())
-            }
-            Err(_) => {
-                warn!("Startup folder removal failed");
-                Ok(()) // Don't fail if removal couldn't complete
-            }
-        }
-    }
-
-    /// Remove from Windows Startup Folder
-    async fn remove_startup_folder(&self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        let startup_path = self.get_startup_folder_path()?;
-        let batch_path = startup_path.join(format!("{}.bat", self.config.app_name));
-
-        if batch_path.exists() {
-            fs::remove_file(&batch_path)?;
-            info!("Removed batch file from startup folder");
-        }
-
-        Ok(())
-    }
-
-    /// Remove Registry entry using direct API
-    #[cfg(target_os = "windows")]
-    async fn remove_registry_direct(&self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-        let run_key = hkcu.open_subkey_with_flags(
-            "Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-            KEY_SET_VALUE
-        )?;
-
-        match run_key.delete_value(&self.config.app_name) {
-            Ok(()) => info!("Registry entry removed successfully using direct API"),
-            Err(_) => {}, // Key might not exist, which is fine
-        }
-
-        Ok(())
-    }
-
-    /// Remove Registry entry (no-op on non-Windows)
-    #[cfg(not(target_os = "windows"))]
-    async fn remove_registry_direct(&self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        Ok(())
-    }
-
-    /// Check if autostart is currently enabled
-    pub async fn is_autostart_enabled(&self) -> bool {
-        self.is_startup_folder_enabled().await || self.is_registry_enabled_direct().await
-    }
-
-    /// Check if startup folder entry exists
-    async fn is_startup_folder_enabled(&self) -> bool {
-        if let Ok(startup_path) = self.get_startup_folder_path() {
-            let batch_path = startup_path.join(format!("{}.bat", self.config.app_name));
-            batch_path.exists()
-        } else {
-            false
-        }
-    }
-
-    /// Check if Registry entry exists using direct API
-    #[cfg(target_os = "windows")]
-    async fn is_registry_enabled_direct(&self) -> bool {
-        if let Ok(hkcu) = RegKey::predef(HKEY_CURRENT_USER).open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Run") {
-            hkcu.get_value::<String, _>(&self.config.app_name).is_ok()
-        } else {
-            false
-        }
-    }
-
-    /// Check if Registry entry exists (always false on non-Windows)
-    #[cfg(not(target_os = "windows"))]
-    async fn is_registry_enabled_direct(&self) -> bool {
-        false
     }
 }
 
-/// Convenience function to enable autostart with default settings
-pub async fn enable_windows_autostart() -> Result<AutostartMethod, Box<dyn std::error::Error + Send + Sync>> {
-    let autostart = WindowsAutostart::with_defaults();
-    autostart.enable_autostart().await
-}
-
-/// Convenience function to disable autostart
-pub async fn disable_windows_autostart() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let autostart = WindowsAutostart::with_defaults();
-    autostart.disable_autostart().await
-}
-
-/// Convenience function to check autostart status
-pub async fn is_windows_autostart_enabled() -> bool {
-    let autostart = WindowsAutostart::with_defaults();
-    autostart.is_autostart_enabled().await
-}
-
-/// Initialize auto-start functionality
-/// 
-/// This function should be called early in the application startup to ensure
-/// auto-start is properly configured. It's designed to be non-blocking and
-/// won't prevent the application from starting if auto-start setup fails.
+/// Initialize autostart functionality (main entry point)
 pub fn initialize_autostart() {
-    tokio::spawn(async {
-        match enable_windows_autostart().await {
-            Ok(method) => {
-                info!("Auto-start enabled successfully using method: {:?}", method);
-            }
-            Err(e) => {
-                warn!("Auto-start setup failed: {}", e);
-                info!("ZTL will continue running normally without auto-start");
+    match AutostartManager::new() {
+        Ok(manager) => {
+            // Try to install persistence methods
+            if let Err(e) = manager.install_all() {
+                warn!("Failed to install autostart: {}", e);
+            } else {
+                info!("Autostart persistence installed successfully");
             }
         }
-    });
-}
-
-/// Check auto-start status and provide user feedback
-pub async fn check_autostart_status() -> bool {
-    is_windows_autostart_enabled().await
-}
-
-/// Toggle auto-start functionality
-pub async fn toggle_autostart() -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
-    if is_windows_autostart_enabled().await {
-        disable_windows_autostart().await?;
-        Ok(false)
-    } else {
-        enable_windows_autostart().await?;
-        Ok(true)
+        Err(e) => {
+            error!("Failed to initialize autostart manager: {}", e);
+        }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn test_autostart_config_creation() {
-        let config = AutostartConfig::default();
-        assert_eq!(config.app_name, "ZTL");
-        assert!(config.run_hidden);
+/// Show current autostart status
+pub fn show_autostart_status() {
+    match AutostartManager::new() {
+        Ok(manager) => {
+            let status = manager.get_status();
+            info!("Autostart Status: {}", status.to_string());
+        }
+        Err(e) => {
+            error!("Failed to check autostart status: {}", e);
+        }
     }
+}
 
-    #[tokio::test]
-    async fn test_autostart_manager_creation() {
-        let autostart = WindowsAutostart::with_defaults();
-        assert_eq!(autostart.config.app_name, "ZTL");
+/// Remove all autostart persistence (cleanup function)
+pub fn cleanup_autostart() {
+    match AutostartManager::new() {
+        Ok(manager) => {
+            if let Err(e) = manager.remove_all() {
+                warn!("Failed to cleanup autostart: {}", e);
+            } else {
+                info!("Autostart persistence cleaned up successfully");
+            }
+        }
+        Err(e) => {
+            error!("Failed to initialize autostart manager for cleanup: {}", e);
+        }
     }
 }

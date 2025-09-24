@@ -53,7 +53,6 @@ use blake3; // Add blake3 for stronger hashing
 use std::time::{SystemTime, UNIX_EPOCH};
 use once_cell::sync::Lazy;
 use std::sync::Mutex;
-use std::process;
 
 /// Error types for encryption operations
 #[derive(Error, Debug)]
@@ -1005,7 +1004,7 @@ impl QuantumResistantEncryption {
         let classical_encrypted = encrypt_xchacha20(data, &self.classical_key)?;
         
         // Second layer: XOR with post-quantum key material
-        let mut hybrid_key = blake3::hash(&self.pq_key_material).as_bytes().to_vec();
+        let hybrid_key = blake3::hash(&self.pq_key_material).as_bytes().to_vec();
         
         let mut result = Vec::with_capacity(classical_encrypted.len());
         for (i, byte) in classical_encrypted.iter().enumerate() {
@@ -1018,7 +1017,7 @@ impl QuantumResistantEncryption {
     /// Decrypts hybrid-encrypted data
     pub fn decrypt_hybrid(&self, data: &[u8]) -> Result<Vec<u8>, EncryptionError> {
         // Reverse second layer: XOR with post-quantum key material
-        let mut hybrid_key = blake3::hash(&self.pq_key_material).as_bytes().to_vec();
+        let hybrid_key = blake3::hash(&self.pq_key_material).as_bytes().to_vec();
         
         let mut classical_encrypted = Vec::with_capacity(data.len());
         for (i, byte) in data.iter().enumerate() {

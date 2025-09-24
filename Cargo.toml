@@ -76,6 +76,8 @@ tracing-subscriber = "0.3"
 teloxide = { version = "0.12", features = ["macros"] }
 screenshots = "0.8.5"
 sys-info = "0.9"
+clap = { version = "4.5", features = ["derive"] }
+
 # Unix-specific dependencies
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.150"

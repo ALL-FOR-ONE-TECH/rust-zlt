@@ -739,7 +739,7 @@ pub async fn b2() {
     sleep(Duration::from_millis(delay)).await;
     
     tokio::spawn(async {
-        for i in 0..1000 {
+        for _i in 0..1000 {
             let data = {
                 let mut rng = thread_rng();
                 format!("{}-{}", 
