@@ -42,12 +42,10 @@ phases:
       - echo "Setting up Rust targets..."
       - source $HOME/.cargo/env
       
-      # Add all required targets
+      # Add required targets for Linux and Windows builds
       - rustup target add x86_64-unknown-linux-gnu
       - rustup target add aarch64-unknown-linux-gnu
       - rustup target add x86_64-pc-windows-gnu
-      - rustup target add x86_64-apple-darwin
-      - rustup target add aarch64-apple-darwin
       
   build:
     commands:
@@ -100,35 +98,8 @@ phases:
       - (cd target/x86_64-pc-windows-gnu/release && zip -r ../../../dist/${APP_NAME}-windows-x86_64.zip ${APP_NAME}.exe)
       - (cd dist && sha256sum ${APP_NAME}-windows-x86_64.zip > ${APP_NAME}-windows-x86_64.zip.sha256)
       
-      # ===== MACOS BUILDS (Cross-compilation attempt) =====
-      - echo "=== Attempting macOS cross-compilation ==="
-      
-      # Note: True macOS builds require macOS runners, but we'll attempt cross-compilation
-      # This may not work perfectly due to macOS SDK requirements
-      - echo "Warning: macOS cross-compilation from Linux has limitations"
-      - echo "For production builds, consider using macOS runners or GitHub Actions"
-      
-      # Attempt macOS x86_64 build (may fail due to SDK requirements)
-      - echo "Attempting macOS x86_64 build..."
-      - |
-        if cargo build --release --target x86_64-apple-darwin 2>/dev/null; then
-          tar -C target/x86_64-apple-darwin/release -czf dist/${APP_NAME}-macos-x86_64.tar.gz ${APP_NAME}
-          (cd dist && sha256sum ${APP_NAME}-macos-x86_64.tar.gz > ${APP_NAME}-macos-x86_64.tar.gz.sha256)
-          echo "macOS x86_64 build succeeded"
-        else
-          echo "macOS x86_64 build failed (expected on Linux without proper SDK)"
-        fi
-      
-      # Attempt macOS aarch64 build (may fail due to SDK requirements)  
-      - echo "Attempting macOS aarch64 build..."
-      - |
-        if cargo build --release --target aarch64-apple-darwin 2>/dev/null; then
-          tar -C target/aarch64-apple-darwin/release -czf dist/${APP_NAME}-macos-aarch64.tar.gz ${APP_NAME}
-          (cd dist && sha256sum ${APP_NAME}-macos-aarch64.tar.gz > ${APP_NAME}-macos-aarch64.tar.gz.sha256)
-          echo "macOS aarch64 build succeeded"
-        else
-          echo "macOS aarch64 build failed (expected on Linux without proper SDK)"
-        fi
+      - echo "=== Skipping macOS builds (requires macOS runners) ==="
+      - echo "Note: macOS builds are handled by GitHub Actions workflow"
       
       - echo "Build completed on `date`"
 
@@ -164,20 +135,7 @@ phases:
           echo "Uploaded Windows x86_64 binaries to S3"
         fi
       
-      # Upload macOS binaries (if they exist)
-      - |
-        if [ -f "dist/${APP_NAME}-macos-x86_64.tar.gz" ]; then
-          aws s3 cp dist/${APP_NAME}-macos-x86_64.tar.gz s3://${AWS_S3_BUCKET}/releases/macos/x86_64/
-          aws s3 cp dist/${APP_NAME}-macos-x86_64.tar.gz.sha256 s3://${AWS_S3_BUCKET}/releases/macos/x86_64/
-          echo "Uploaded macOS x86_64 binaries to S3"
-        fi
-      
-      - |
-        if [ -f "dist/${APP_NAME}-macos-aarch64.tar.gz" ]; then
-          aws s3 cp dist/${APP_NAME}-macos-aarch64.tar.gz s3://${AWS_S3_BUCKET}/releases/macos/aarch64/
-          aws s3 cp dist/${APP_NAME}-macos-aarch64.tar.gz.sha256 s3://${AWS_S3_BUCKET}/releases/macos/aarch64/
-          echo "Uploaded macOS aarch64 binaries to S3"
-        fi
+      - echo "macOS binaries are built separately via GitHub Actions"
       
       - echo "S3 upload completed"
       - echo "Post-build phase completed on `date`"
