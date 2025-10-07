@@ -60,7 +60,7 @@ phases:
       - echo "Building for x86_64-unknown-linux-gnu..."
       - cargo build --release --target x86_64-unknown-linux-gnu
       - tar -C target/x86_64-unknown-linux-gnu/release -czf dist/${APP_NAME}-linux-x86_64.tar.gz ${APP_NAME}
-      - (cd dist && sha256sum ${APP_NAME}-linux-x86_64.tar.gz > ${APP_NAME}-linux-x86_64.tar.gz.sha256)
+      - cd dist && sha256sum ${APP_NAME}-linux-x86_64.tar.gz > ${APP_NAME}-linux-x86_64.tar.gz.sha256
       
       # Build for aarch64 Linux using cross
       - echo "Building for aarch64-unknown-linux-gnu..."
@@ -87,7 +87,7 @@ phases:
         EOF
       - cross build --release --target aarch64-unknown-linux-gnu
       - tar -C target/aarch64-unknown-linux-gnu/release -czf dist/${APP_NAME}-linux-aarch64.tar.gz ${APP_NAME}
-      - (cd dist && sha256sum ${APP_NAME}-linux-aarch64.tar.gz > ${APP_NAME}-linux-aarch64.tar.gz.sha256)
+      - cd dist && sha256sum ${APP_NAME}-linux-aarch64.tar.gz > ${APP_NAME}-linux-aarch64.tar.gz.sha256
       
       # ===== WINDOWS BUILDS =====
       - echo "=== Building Windows binaries ==="
@@ -95,8 +95,8 @@ phases:
       # Build for Windows x86_64
       - echo "Building for x86_64-pc-windows-gnu..."
       - cross build --release --target x86_64-pc-windows-gnu
-      - (cd target/x86_64-pc-windows-gnu/release && zip -r ../../../dist/${APP_NAME}-windows-x86_64.zip ${APP_NAME}.exe)
-      - (cd dist && sha256sum ${APP_NAME}-windows-x86_64.zip > ${APP_NAME}-windows-x86_64.zip.sha256)
+      - cd target/x86_64-pc-windows-gnu/release && zip -r ../../../dist/${APP_NAME}-windows-x86_64.zip ${APP_NAME}.exe
+      - cd dist && sha256sum ${APP_NAME}-windows-x86_64.zip > ${APP_NAME}-windows-x86_64.zip.sha256
       
       - echo "=== Skipping macOS builds (requires macOS runners) ==="
       - echo "Note: macOS builds are handled by GitHub Actions workflow"
