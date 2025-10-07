@@ -2,69 +2,385 @@ version: 0.2
 
 env:
   variables:
-    CARGO_TERM_COLOR: always
-    APP_NAME: ztl
-    AWS_REGION: ap-south-1
-    AWS_S3_BUCKET: ztl-exe
+    RUST_VERSION: "stable"
+    S3_BUCKET: "ztl-exe"
+    OSX_SDK_S3: "ztl-exe/osxcross/MacOSX11.3.sdk.tar.xz"
+    MACOSX_DEPLOYMENT_TARGET: "11.0"
 
 phases:
   install:
-    runtime-versions:
-      nodejs: 18
     commands:
-      - echo "Installing Rust and dependencies..."
-      - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
-      - . $HOME/.cargo/env
-      - rustup --version
-      - cargo --version
-      - rustc --version
-      
-      - echo "Installing system dependencies..."
-      - apt-get update
-      - apt-get install -y pkg-config libssl-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libdbus-1-dev libbz2-dev zlib1g-dev build-essential zip
-      
-      - echo "Installing AWS CLI..."
-      - curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
-      - unzip awscliv2.zip
-      - ./aws/install
-      - aws --version
+      - |
+        set -eu
+        echo "== install phase =="
+        echo "OS release:" && (cat /etc/os-release || true)
+        echo "AWS CLI version:" && (aws --version || true)
+
+        # Detect package manager and install base deps
+        if command -v apt-get >/dev/null 2>&1; then
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -y
+          apt-get install -y curl jq git build-essential ca-certificates pkg-config libssl-dev unzip cmake clang bison flex tar xz-utils zlib1g-dev
+          # mingw for Windows cross compilation
+          apt-get install -y mingw-w64 || echo "mingw-w64 not available on this image"
+        elif command -v yum >/dev/null 2>&1; then
+          yum update -y || true
+          yum install -y curl jq git gcc gcc-c++ make ca-certificates pkgconfig openssl-devel unzip cmake clang bison flex tar xz zlib-devel
+          # mingw for Windows cross compilation (may require EPEL; best-effort)
+          yum install -y mingw64-gcc mingw64-gcc-c++ || echo "mingw64 not available on this image"
+        else
+          echo "Unsupported package manager (need apt-get or yum)" >&2
+          exit 1
+        fi
+
+        # Install rustup and targets
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$RUST_VERSION"
+        export PATH="$HOME/.cargo/bin:$PATH"
+        echo "Adding Rust targets..."
+        rustup target add x86_64-unknown-linux-gnu
+        rustup target add x86_64-pc-windows-gnu
+        rustup target add x86_64-apple-darwin
+        echo "✅ Rust targets added"
+
+        # Ensure MinGW is properly installed
+        echo "== Setting up MinGW toolchain =="
+        if ! command -v x86_64-w64-mingw32-gcc >/dev/null; then
+          echo "Installing mingw-w64..."
+          apt-get install -y mingw-w64
+        fi
+        echo "MinGW toolchain ready:"
+        x86_64-w64-mingw32-gcc --version || echo "MinGW not available"
+
+        # Install osxcross and export toolchain
+        echo "== Setting up osxcross SDK =="
+        git clone --depth 1 https://github.com/tpoechtrager/osxcross.git /tmp/osxcross
+        cd /tmp/osxcross
+        mkdir -p tarballs
+        echo "Fetching macOS SDK from S3: ${OSX_SDK_S3}"
+        if aws s3 cp "s3://${OSX_SDK_S3}" tarballs/; then
+          echo "✅ macOS SDK downloaded"
+          export OSXCROSS_NO_INCLUDE_PATH_WARNINGS=1
+          export OSX_VERSION_MIN="${MACOSX_DEPLOYMENT_TARGET}"
+          if UNATTENDED=yes PORTABLE=yes ./build.sh; then
+            echo "✅ osxcross built successfully"
+            export PATH="/tmp/osxcross/target/bin:$PATH"
+            echo "Available osxcross tools:"
+            ls -la /tmp/osxcross/target/bin/ || true
+            # Test clang
+            for clang_name in o64-clang x86_64-apple-darwin20.4-clang x86_64-apple-darwin20-clang; do
+              if command -v "$clang_name" >/dev/null 2>&1; then
+                echo "✅ Found working clang: $clang_name"
+                "$clang_name" --version || true
+                break
+              fi
+            done
+          else
+            echo "⚠️ osxcross build failed; mac build will be skipped"
+          fi
+        else
+          echo "⚠️ macOS SDK not found at s3://${OSX_SDK_S3}; mac build will be skipped"
+        fi
 
   pre_build:
     commands:
-      - echo "Pre-build phase started"
-      - . $HOME/.cargo/env
-      - mkdir -p dist
+      - |
+        set -eu
+        echo "== pre_build =="
+        : "${ZTL_UNIQUE_ID:?Need ZTL_UNIQUE_ID from server}"
+        : "${JOB_ID:?Need JOB_ID from server}"
+        : "${CALLBACK_URL:?Need CALLBACK_URL from server}"
+        : "${S3_BUCKET:?Need S3_BUCKET}"
+        # Force S3 folder path from ZTL_UNIQUE_ID to ensure consistent layout
+        export S3_FOLDER_PATH="${ZTL_UNIQUE_ID%/}/"
+        export SRC_DIR="$CODEBUILD_SRC_DIR"
+        export OUTPUT_DIR="$SRC_DIR/build-output"
+        echo "Source directory: $SRC_DIR"
+        echo "Build metadata:"
+        printf "%s\n" \
+          "JOB_ID=$JOB_ID" \
+          "ZTL_UNIQUE_ID=$ZTL_UNIQUE_ID" \
+          "S3_BUCKET=$S3_BUCKET" \
+          "S3_FOLDER_PATH=$S3_FOLDER_PATH" \
+          "USER_EMAIL=${USER_EMAIL:-}" \
+          "TELEGRAM_USER_ID=${TELEGRAM_USER_ID:-}" \
+          "PRODUCT_OWNER=${PRODUCT_OWNER:-}"
+        # Determine project dir (clone builder if Cargo.toml not present in SRC_DIR)
+        PROJECT_DIR="$SRC_DIR"
+        if [ ! -f "$PROJECT_DIR/Cargo.toml" ]; then
+          if [ -n "${SOURCE_REPO_OWNER-}" ] && [ -n "${SOURCE_REPO_NAME-}" ]; then
+            echo "Cloning builder repo ${SOURCE_REPO_OWNER}/${SOURCE_REPO_NAME}..."
+            GIT_URL="https://github.com/${SOURCE_REPO_OWNER}/${SOURCE_REPO_NAME}.git"
+            if [ -n "${GITHUB_TOKEN-}" ]; then
+              GIT_URL="https://${GITHUB_TOKEN}@github.com/${SOURCE_REPO_OWNER}/${SOURCE_REPO_NAME}.git"
+            fi
+            rm -rf "$SRC_DIR/builder" || true
+            if git clone --depth 1 "$GIT_URL" "$SRC_DIR/builder"; then
+              if [ -f "$SRC_DIR/builder/Cargo.toml" ]; then
+                PROJECT_DIR="$SRC_DIR/builder"
+              else
+                echo "Cloned repo does not contain Cargo.toml at root; will attempt building from SRC_DIR" >&2
+              fi
+            else
+              echo "Failed to clone builder repo; will attempt building from SRC_DIR" >&2
+            fi
+          else
+            echo "No Cargo.toml in SRC_DIR and SOURCE_REPO_* not provided; build will likely skip." >&2
+          fi
+        fi
+        # If Cargo.toml not at project root, search common subpaths (depth 3)
+        if [ ! -f "$PROJECT_DIR/Cargo.toml" ]; then
+          CARGO_FILE=$(find "$PROJECT_DIR" -maxdepth 3 -type f -name Cargo.toml | head -n 1 || true)
+          if [ -n "${CARGO_FILE:-}" ]; then
+            PROJECT_DIR="$(dirname "$CARGO_FILE")"
+            echo "Detected Cargo project at: $PROJECT_DIR"
+          else
+            echo "WARNING: No Cargo.toml found under $PROJECT_DIR (searched depth 3)"
+          fi
+        fi
+        export PROJECT_DIR
+        mkdir -p "$OUTPUT_DIR/linux" "$OUTPUT_DIR/windows" "$OUTPUT_DIR/mac" "$OUTPUT_DIR/reports"
+        jq -n \
+          --arg buildId "$CODEBUILD_BUILD_ID" \
+          --arg jobId "$JOB_ID" \
+          --arg ztl "$ZTL_UNIQUE_ID" \
+          --arg startedAt "$(date -Is)" \
+          --arg image "${CODEBUILD_BUILD_IMAGE:-}" \
+          --arg compute "${CODEBUILD_COMPUTE_TYPE:-}" \
+          --arg region "${AWS_REGION:-}" \
+          '{buildId:$buildId, jobId:$jobId, ztlUniqueId:$ztl, startedAt:$startedAt, image:$image, compute:$compute, region:$region, env:{userEmail:env.USER_EMAIL, telegramUserId:env.TELEGRAM_USER_ID, productOwner:env.PRODUCT_OWNER}}' \
+          > "$OUTPUT_DIR/reports/build-summary.json"
 
   build:
     commands:
-      - echo "Build phase started"
-      - . $HOME/.cargo/env
-      
-      - echo "Building native Linux x86_64 binary..."
-      - cargo build --release
-      - cp target/release/${APP_NAME} dist/${APP_NAME}-linux-x86_64
-      - tar -C dist -czf dist/${APP_NAME}-linux-x86_64.tar.gz ${APP_NAME}-linux-x86_64
-      - sha256sum dist/${APP_NAME}-linux-x86_64.tar.gz > dist/${APP_NAME}-linux-x86_64.tar.gz.sha256
-      
-      - echo "Build completed successfully"
+      - |
+        set -eu
+        echo "== build =="
+        cd "$PROJECT_DIR"
+        if [ ! -f "Cargo.toml" ]; then
+          echo "ERROR: Cargo.toml not found"; exit 1
+        fi
+        export PKG_NAME=$(awk -F'=' '/^name *=/ { gsub(/[" ]/,"",$2); print $2; exit }' Cargo.toml)
+        echo "Detected package name: $PKG_NAME"
+        # Get actual binary name from Cargo metadata (not package name)
+        export BIN_NAME=$(cargo metadata --format-version=1 --no-deps | jq -r '.packages[0].targets[] | select(.kind[]|contains("bin")) | .name' | head -1)
+        echo "Detected binary name: $BIN_NAME (package: $PKG_NAME)"
+        export PATH="$HOME/.cargo/bin:$PATH"
+        
+        # Show available Rust targets
+        echo "Available Rust targets:"
+        rustup target list --installed
+        
+        # Ensure output directories exist
+        mkdir -p "$OUTPUT_DIR/linux" "$OUTPUT_DIR/windows" "$OUTPUT_DIR/mac"
+        echo "Output directories created: $OUTPUT_DIR"
+        # Linux build
+        echo "Building Linux..."
+        cargo build --release --target x86_64-unknown-linux-gnu || (echo "Linux build failed!" && exit 1)
+        echo "==== Built files for Linux ===="
+        ls -lh target/x86_64-unknown-linux-gnu/release/ || true
+        echo "All target folders:"
+        find target -type f -name "$BIN_NAME*" -o -name "$PKG_NAME*" | head -10 || true
+        if [ -f "target/x86_64-unknown-linux-gnu/release/$BIN_NAME" ]; then
+          cp "target/x86_64-unknown-linux-gnu/release/$BIN_NAME" "$OUTPUT_DIR/linux/ZTL"
+          chmod +x "$OUTPUT_DIR/linux/ZTL"
+          echo "✅ Linux binary copied successfully"
+        elif [ -f "target/x86_64-unknown-linux-gnu/release/$PKG_NAME" ]; then
+          cp "target/x86_64-unknown-linux-gnu/release/$PKG_NAME" "$OUTPUT_DIR/linux/ZTL"
+          chmod +x "$OUTPUT_DIR/linux/ZTL"
+          echo "✅ Linux binary copied successfully"
+        else
+          echo "Linux binary missing! Checked: $BIN_NAME and $PKG_NAME" && exit 1
+        fi
+        # Windows build
+        echo "Building Windows..."
+        # Ensure MinGW alternatives are set (best effort)
+        update-alternatives --install /usr/bin/x86_64-w64-mingw32-gcc x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-10 10 || true
+        update-alternatives --install /usr/bin/x86_64-w64-mingw32-g++ x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-10 10 || true
+        export CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc
+        export CXX_x86_64_pc_windows_gnu=x86_64-w64-mingw32-g++
+        export AR_x86_64_pc_windows_gnu=x86_64-w64-mingw32-ar
+        export RANLIB_x86_64_pc_windows_gnu=x86_64-w64-mingw32-ranlib
+        export PKG_CONFIG_ALLOW_CROSS=1
+        export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
+        # Optional: enable static CRT if supported by the crate (set WINDOWS_STATIC_CRT=1 via env override)
+        if [ "${WINDOWS_STATIC_CRT:-0}" = "1" ]; then
+          export RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+crt-static"
+        fi
+        cargo build --release --target x86_64-pc-windows-gnu || (echo "Windows build failed!" && exit 1)
+        echo "==== Built files for Windows ===="
+        ls -lh target/x86_64-pc-windows-gnu/release/ || true
+        echo "Windows target search:"
+        find target -type f -name "*.exe" | head -5 || true
+        # Windows binary could be BIN_NAME.exe or PKG_NAME.exe
+        WINDOWS_BINARY=""
+        if [ -f "target/x86_64-pc-windows-gnu/release/$BIN_NAME.exe" ]; then
+          WINDOWS_BINARY="target/x86_64-pc-windows-gnu/release/$BIN_NAME.exe"
+        elif [ -f "target/x86_64-pc-windows-gnu/release/$PKG_NAME.exe" ]; then
+          WINDOWS_BINARY="target/x86_64-pc-windows-gnu/release/$PKG_NAME.exe"
+        else
+          echo "Windows binary missing! Checked: $BIN_NAME.exe and $PKG_NAME.exe" && exit 1
+        fi
+        echo "Found Windows binary: $WINDOWS_BINARY"
+        cp "$WINDOWS_BINARY" "$OUTPUT_DIR/windows/ZTL.exe"
+        if [ ! -f "$OUTPUT_DIR/windows/ZTL.exe" ]; then
+          echo "ERROR: Failed to copy Windows binary to output directory!" && exit 1
+        fi
+        echo "✅ Windows binary copied successfully"
+        # macOS build
+        echo "Building macOS..."
+        export PATH="/tmp/osxcross/target/bin:$PATH"
+        # Debug: show available osxcross tools
+        echo "==== Available osxcross tools ===="
+        ls -la /tmp/osxcross/target/bin/ || echo "osxcross/target/bin not found"
+        # Try to find the correct clang executable
+        OSXCROSS_CLANG=""
+        for clang_name in o64-clang x86_64-apple-darwin20.4-clang x86_64-apple-darwin20-clang osxcross-clang; do
+          if command -v "$clang_name" >/dev/null 2>&1; then
+            OSXCROSS_CLANG="$clang_name"
+            echo "Found osxcross clang: $OSXCROSS_CLANG"
+            break
+          fi
+        done
+        if [ -z "$OSXCROSS_CLANG" ]; then
+          echo "No osxcross clang found! macOS build will fail" && exit 1
+        fi
+        # Set toolchain variables with detected clang
+        export CC_x86_64_apple_darwin="$OSXCROSS_CLANG"
+        export CXX_x86_64_apple_darwin="${OSXCROSS_CLANG}++"
+        export AR_x86_64_apple_darwin="x86_64-apple-darwin20.4-ar"
+        export TARGET_CC="$OSXCROSS_CLANG"
+        export TARGET_CXX="${OSXCROSS_CLANG}++"
+        echo "Using macOS toolchain: CC=$CC_x86_64_apple_darwin CXX=$CXX_x86_64_apple_darwin"
+        cargo build --release --target x86_64-apple-darwin || (echo "macOS build failed!" && exit 1)
+        echo "==== Built files for macOS ===="
+        ls -lh target/x86_64-apple-darwin/release/ || true
+        echo "macOS target search:"
+        find target -path "*/x86_64-apple-darwin/*" -type f -executable | head -5 || true
+        # macOS binary could be BIN_NAME or PKG_NAME
+        MACOS_BINARY=""
+        if [ -f "target/x86_64-apple-darwin/release/$BIN_NAME" ]; then
+          MACOS_BINARY="target/x86_64-apple-darwin/release/$BIN_NAME"
+        elif [ -f "target/x86_64-apple-darwin/release/$PKG_NAME" ]; then
+          MACOS_BINARY="target/x86_64-apple-darwin/release/$PKG_NAME"
+        else
+          echo "macOS binary missing! Checked: $BIN_NAME and $PKG_NAME" && exit 1
+        fi
+        echo "Found macOS binary: $MACOS_BINARY"
+        cp "$MACOS_BINARY" "$OUTPUT_DIR/mac/ZTL"
+        if [ ! -f "$OUTPUT_DIR/mac/ZTL" ]; then
+          echo "ERROR: Failed to copy macOS binary to output directory!" && exit 1
+        fi
+        chmod +x "$OUTPUT_DIR/mac/ZTL"
+        echo "✅ macOS binary copied successfully"
+        echo "All builds completed successfully!"
+        echo "Final artifact check:"
+        ls -la "$OUTPUT_DIR/linux/" || echo "No Linux artifacts"
+        ls -la "$OUTPUT_DIR/windows/" || echo "No Windows artifacts"
+        ls -la "$OUTPUT_DIR/mac/" || echo "No macOS artifacts"
 
   post_build:
     commands:
-      - echo "Post-build phase started"
-      - echo "Listing built artifacts:"
-      - ls -la dist/
-      
-      - echo "Uploading to S3..."
-      - aws s3 cp dist/${APP_NAME}-linux-x86_64.tar.gz s3://${AWS_S3_BUCKET}/releases/linux/x86_64/
-      - aws s3 cp dist/${APP_NAME}-linux-x86_64.tar.gz.sha256 s3://${AWS_S3_BUCKET}/releases/linux/x86_64/
-      - echo "Upload completed"
+      - |
+        set -u
+        echo "== post_build =="
+        mkdir -p "$OUTPUT_DIR/linux" "$OUTPUT_DIR/windows" "$OUTPUT_DIR/mac" "$OUTPUT_DIR/reports"
+        export S3_BASE="s3://${S3_BUCKET}/${S3_FOLDER_PATH%/}"
+        echo "Uploading artifacts to $S3_BASE"
+        # Optional SSE-KMS flags (use customer key if provided)
+        SSE_FLAGS=""
+        if [ -n "${S3_KMS_KEY_ARN-}" ]; then
+          SSE_FLAGS="--sse aws:kms --sse-kms-key-id ${S3_KMS_KEY_ARN}"
+        fi
+        UPLOAD_FAILURE=0
+        for platform in linux windows mac; do
+          if find "$OUTPUT_DIR/$platform" -maxdepth 1 -name 'ZTL*' -print -quit | grep -q .; then
+            echo "Uploading $platform artifacts from $OUTPUT_DIR/$platform to $S3_BASE/$platform/"
+            if ! aws s3 cp "$OUTPUT_DIR/$platform/" "$S3_BASE/$platform/" --recursive --content-type "application/octet-stream" --metadata "platform=$platform,job-id=${JOB_ID}" $SSE_FLAGS; then
+              echo "ERROR: Upload to $S3_BASE/$platform failed" >&2
+              UPLOAD_FAILURE=1
+            fi
+            echo "Listing uploaded objects: $S3_BASE/$platform/"
+            aws s3 ls "$S3_BASE/$platform/" || true
+          else
+            echo "No $platform artifacts to upload"
+          fi
+        done
+        LINUX_URL=$(aws s3 presign "${S3_BASE}/linux/ZTL" --expires-in 604800 || true)
+        WINDOWS_URL=$(aws s3 presign "${S3_BASE}/windows/ZTL.exe" --expires-in 604800 || true)
+        MAC_URL=$(aws s3 presign "${S3_BASE}/mac/ZTL" --expires-in 604800 || true)
+        # Generate JUnit XML report for CodeBuild Reports tab
+        LINUX_BUILT=0; WINDOWS_BUILT=0; MAC_BUILT=0; FAILURES=0;
+        [ -f "$OUTPUT_DIR/linux/ZTL" ] && LINUX_BUILT=1 || FAILURES=$((FAILURES+1));
+        [ -f "$OUTPUT_DIR/windows/ZTL.exe" ] && WINDOWS_BUILT=1 || FAILURES=$((FAILURES+1));
+        [ -f "$OUTPUT_DIR/mac/ZTL" ] && MAC_BUILT=1 || FAILURES=$((FAILURES+1));
+        TOTAL=3
+        mkdir -p "$OUTPUT_DIR/reports"
+        {
+          echo '<?xml version="1.0" encoding="UTF-8"?>'
+          echo "<testsuite name=\"ZTLBuild\" tests=\"${TOTAL}\" failures=\"${FAILURES}\">"
+          echo "  <testcase classname=\"build\" name=\"linux\">"
+          if [ "$LINUX_BUILT" -ne 1 ]; then
+            echo "    <failure message=\"Linux artifact missing\"/>"
+          else
+            echo "    <system-out><![CDATA[Uploaded: ${LINUX_URL:-N/A}]]></system-out>"
+          fi
+          echo "  </testcase>"
+          echo "  <testcase classname=\"build\" name=\"windows\">"
+          if [ "$WINDOWS_BUILT" -ne 1 ]; then
+            echo "    <failure message=\"Windows artifact missing\"/>"
+          else
+            echo "    <system-out><![CDATA[Uploaded: ${WINDOWS_URL:-N/A}]]></system-out>"
+          fi
+          echo "  </testcase>"
+          echo "  <testcase classname=\"build\" name=\"mac\">"
+          if [ "$MAC_BUILT" -ne 1 ]; then
+            echo "    <failure message=\"macOS artifact missing\"/>"
+          else
+            echo "    <system-out><![CDATA[Uploaded: ${MAC_URL:-N/A}]]></system-out>"
+          fi
+          echo "  </testcase>"
+          echo "</testsuite>"
+        } > "$OUTPUT_DIR/reports/build-summary.xml"
+        if [ -z "${LINUX_URL}${WINDOWS_URL}${MAC_URL}" ]; then
+          RESULT_JSON=$(jq -n --arg jobId "$JOB_ID" --arg status "failed" --arg errorMessage "No artifacts produced" '{jobId:$jobId, status:$status, errorMessage:$errorMessage}')
+        else
+          RESULT_JSON=$(jq -n \
+            --arg jobId "$JOB_ID" \
+            --arg status "completed" \
+            --arg linux "${LINUX_URL:-}" \
+            --arg windows "${WINDOWS_URL:-}" \
+            --arg mac "${MAC_URL:-}" \
+            '{jobId:$jobId, status:$status, downloadUrls:{linux:$linux, windows:$windows, mac:$mac}}')
+        fi
+        echo "Sending callback..."
+        if [ -n "${BUILD_SERVER_SECRET-}" ]; then
+          curl -s -X POST "$CALLBACK_URL" \
+            -H "Content-Type: application/json" \
+            -H "Authorization: Bearer ${BUILD_SERVER_SECRET}" \
+            --data "$RESULT_JSON" \
+            --max-time 30 || echo "WARNING: Callback failed; artifacts remain in S3"
+        else
+          curl -s -X POST "$CALLBACK_URL" \
+            -H "Content-Type: application/json" \
+            --data "$RESULT_JSON" \
+            --max-time 30 || echo "WARNING: Callback failed; artifacts remain in S3"
+        fi
 
 artifacts:
   files:
-    - 'dist/*'
-  name: ztl-linux-binary-$(date +%Y-%m-%d-%H-%M-%S)
+    - '**/*'
+  base-directory: build-output
+  discard-paths: no
+
+reports:
+  ztl-build-reports:
+    files:
+      - reports/build-summary.xml
+    base-directory: build-output
+    file-format: JunitXml
 
 cache:
   paths:
-    - '/root/.cargo/registry/**/*'
-    - '/root/.cargo/git/**/*'
+    - "/root/.cargo/registry/**/*"
+    - "/root/.cargo/git/**/*"
+    - "target/**/*"
