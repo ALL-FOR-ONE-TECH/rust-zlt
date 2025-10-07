@@ -65,8 +65,9 @@ phases:
       - which cmake || echo "cmake not found"
       - which nasm || echo "nasm not found"
       
-      # For zstd-sys (macOS) - try to use system zstd
-      - export ZSTD_SYS_USE_PKG_CONFIG=1
+      # For zstd-sys - disable pkg-config for cross-compilation
+      - export ZSTD_SYS_USE_PKG_CONFIG=0
+      - export LIBZSTD_NO_PKG_CONFIG=1
       
       # Additional macOS cross-compilation settings
       - export MACOSX_DEPLOYMENT_TARGET=10.7
@@ -98,6 +99,10 @@ phases:
       - export CMAKE_SYSTEM_NAME=Windows
       - export CMAKE_C_COMPILER=x86_64-w64-mingw32-gcc
       - export CMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++
+      # Disable pkg-config for Windows cross-compilation
+      - export PKG_CONFIG_ALLOW_CROSS_x86_64_pc_windows_gnu=0
+      - export ZSTD_SYS_USE_PKG_CONFIG_x86_64_pc_windows_gnu=0
+      - export LIBZSTD_NO_PKG_CONFIG_x86_64_pc_windows_gnu=1
       # Try to disable ASM for Windows cross-compilation if needed
       - export AWS_LC_SYS_NO_ASM_x86_64_pc_windows_gnu=1
       - cargo build --release --target x86_64-pc-windows-gnu || echo "Windows build failed (dependency issues)"
@@ -121,6 +126,10 @@ phases:
       - export CXXFLAGS_x86_64_apple_darwin="-target x86_64-apple-darwin"
       - export CC="clang -target x86_64-apple-darwin"
       - export CXX="clang++ -target x86_64-apple-darwin"
+      # Disable pkg-config for macOS cross-compilation
+      - export PKG_CONFIG_ALLOW_CROSS_x86_64_apple_darwin=0
+      - export ZSTD_SYS_USE_PKG_CONFIG_x86_64_apple_darwin=0
+      - export LIBZSTD_NO_PKG_CONFIG_x86_64_apple_darwin=1
       - cargo build --release --target x86_64-apple-darwin || echo "macOS x86_64 build failed (may need macOS SDK)"
       - |
         if [ -f "target/x86_64-apple-darwin/release/${APP_NAME}" ]; then
@@ -140,6 +149,10 @@ phases:
       - export CXXFLAGS_aarch64_apple_darwin="-target aarch64-apple-darwin"
       - export CC="clang -target aarch64-apple-darwin"
       - export CXX="clang++ -target aarch64-apple-darwin"
+      # Disable pkg-config for macOS ARM64 cross-compilation
+      - export PKG_CONFIG_ALLOW_CROSS_aarch64_apple_darwin=0
+      - export ZSTD_SYS_USE_PKG_CONFIG_aarch64_apple_darwin=0
+      - export LIBZSTD_NO_PKG_CONFIG_aarch64_apple_darwin=1
       - cargo build --release --target aarch64-apple-darwin || echo "macOS ARM64 build failed (may need macOS SDK)"
       - |
         if [ -f "target/aarch64-apple-darwin/release/${APP_NAME}" ]; then
@@ -193,6 +206,10 @@ phases:
 artifacts:
   files:
     - dist/*
+  secondary-artifacts:
+    zt:
+      files:
+        - '**/*'
 
 cache:
   paths:
