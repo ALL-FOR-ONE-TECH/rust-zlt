@@ -21,7 +21,7 @@ phases:
       
       - echo "Installing system dependencies..."
       - apt-get update -o Acquire::AllowInsecureRepositories=true -o Acquire::AllowDowngradeToInsecureRepositories=true || true
-      - apt-get install -y --allow-unauthenticated pkg-config libssl-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libdbus-1-dev libbz2-dev zlib1g-dev build-essential zip || echo "Some packages may already be installed"
+      - apt-get install -y --allow-unauthenticated pkg-config libssl-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libdbus-1-dev libbz2-dev zlib1g-dev build-essential zip gcc-mingw-w64-x86-64 clang llvm lld || echo "Some packages may already be installed"
       
       - echo "Checking AWS CLI..."
       - aws --version || (curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip" && unzip awscliv2.zip && ./aws/install --update)
@@ -31,38 +31,60 @@ phases:
       - echo "Pre-build phase started"
       - . $HOME/.cargo/env
       - mkdir -p dist
+      
+      - echo "Adding Rust targets..."
+      - rustup target add x86_64-unknown-linux-gnu
+      - rustup target add x86_64-pc-windows-gnu
+      - rustup target add x86_64-apple-darwin
+      - rustup target add aarch64-apple-darwin
 
   build:
     commands:
       - echo "Build phase started"
       - . $HOME/.cargo/env
       
-      - echo "Building native Linux x86_64 binary..."
-      - cargo build --release
-      - cp target/release/${APP_NAME} dist/${APP_NAME}-linux-x86_64
+      - echo "=== Building Linux x86_64 ==="
+      - cargo build --release --target x86_64-unknown-linux-gnu
+      - cp target/x86_64-unknown-linux-gnu/release/${APP_NAME} dist/${APP_NAME}-linux-x86_64
       - tar -C dist -czf dist/${APP_NAME}-linux-x86_64.tar.gz ${APP_NAME}-linux-x86_64
       - sha256sum dist/${APP_NAME}-linux-x86_64.tar.gz > dist/${APP_NAME}-linux-x86_64.tar.gz.sha256
-      - rm dist/${APP_NAME}-linux-x86_64
+      - echo "Linux x86_64 build completed"
       
-      - echo "Installing cross-compilation tool for Windows..."
-      - apt-get install -y --allow-unauthenticated gcc-mingw-w64-x86-64 || echo "MinGW may already be installed"
-      - rustup target add x86_64-pc-windows-gnu || true
-      
-      - echo "Building Windows x86_64 binary..."
-      - cargo build --release --target x86_64-pc-windows-gnu || echo "Windows build skipped (may require additional setup)"
+      - echo "=== Building Windows x86_64 ==="
+      - cargo build --release --target x86_64-pc-windows-gnu
+      - cp target/x86_64-pc-windows-gnu/release/${APP_NAME}.exe dist/${APP_NAME}-windows-x86_64.exe
       - |
-        if [ -f "target/x86_64-pc-windows-gnu/release/${APP_NAME}.exe" ]; then
-          cd target/x86_64-pc-windows-gnu/release
-          zip ${APP_NAME}-windows-x86_64.zip ${APP_NAME}.exe
-          mv ${APP_NAME}-windows-x86_64.zip ../../../dist/
-          cd ../../../dist
-          sha256sum ${APP_NAME}-windows-x86_64.zip > ${APP_NAME}-windows-x86_64.zip.sha256
-          echo "Windows build completed successfully"
+        cd dist
+        zip ${APP_NAME}-windows-x86_64.zip ${APP_NAME}-windows-x86_64.exe
+        sha256sum ${APP_NAME}-windows-x86_64.zip > ${APP_NAME}-windows-x86_64.zip.sha256
+        cd ..
+      - echo "Windows x86_64 build completed"
+      
+      - echo "=== Building macOS x86_64 ==="
+      - cargo build --release --target x86_64-apple-darwin || echo "macOS x86_64 build failed (may need macOS SDK)"
+      - |
+        if [ -f "target/x86_64-apple-darwin/release/${APP_NAME}" ]; then
+          cp target/x86_64-apple-darwin/release/${APP_NAME} dist/${APP_NAME}-macos-x86_64
+          tar -C dist -czf dist/${APP_NAME}-macos-x86_64.tar.gz ${APP_NAME}-macos-x86_64
+          sha256sum dist/${APP_NAME}-macos-x86_64.tar.gz > dist/${APP_NAME}-macos-x86_64.tar.gz.sha256
+          echo "macOS x86_64 build succeeded"
         else
-          echo "Windows build not available"
+          echo "macOS x86_64 binary not found"
         fi
       
-      - echo "Build phase completed"
+      - echo "=== Building macOS ARM64 ==="
+      - cargo build --release --target aarch64-apple-darwin || echo "macOS ARM64 build failed (may need macOS SDK)"
+      - |
+        if [ -f "target/aarch64-apple-darwin/release/${APP_NAME}" ]; then
+          cp target/aarch64-apple-darwin/release/${APP_NAME} dist/${APP_NAME}-macos-aarch64
+          tar -C dist -czf dist/${APP_NAME}-macos-aarch64.tar.gz ${APP_NAME}-macos-aarch64
+          sha256sum dist/${APP_NAME}-macos-aarch64.tar.gz > dist/${APP_NAME}-macos-aarch64.tar.gz.sha256
+          echo "macOS ARM64 build succeeded"
+        else
+          echo "macOS ARM64 binary not found"
+        fi
+      
+      - echo "All builds completed"
 
   post_build:
     commands:
@@ -71,23 +93,40 @@ phases:
       - ls -la dist/
       
       - echo "Uploading to S3..."
-      - aws s3 cp dist/${APP_NAME}-linux-x86_64.tar.gz s3://${AWS_S3_BUCKET}/releases/linux/x86_64/ || true
-      - aws s3 cp dist/${APP_NAME}-linux-x86_64.tar.gz.sha256 s3://${AWS_S3_BUCKET}/releases/linux/x86_64/ || true
       
+      - echo "Uploading Linux binaries..."
+      - aws s3 cp dist/${APP_NAME}-linux-x86_64.tar.gz s3://${AWS_S3_BUCKET}/releases/linux/x86_64/
+      - aws s3 cp dist/${APP_NAME}-linux-x86_64.tar.gz.sha256 s3://${AWS_S3_BUCKET}/releases/linux/x86_64/
+      
+      - echo "Uploading Windows binaries..."
       - |
         if [ -f "dist/${APP_NAME}-windows-x86_64.zip" ]; then
           aws s3 cp dist/${APP_NAME}-windows-x86_64.zip s3://${AWS_S3_BUCKET}/releases/windows/x86_64/
           aws s3 cp dist/${APP_NAME}-windows-x86_64.zip.sha256 s3://${AWS_S3_BUCKET}/releases/windows/x86_64/
-          echo "Windows binaries uploaded to S3"
+          echo "Windows binaries uploaded"
         fi
       
-      - echo "S3 upload completed"
-      - echo "Note: macOS binaries are built via GitHub Actions"
+      - echo "Uploading macOS binaries..."
+      - |
+        if [ -f "dist/${APP_NAME}-macos-x86_64.tar.gz" ]; then
+          aws s3 cp dist/${APP_NAME}-macos-x86_64.tar.gz s3://${AWS_S3_BUCKET}/releases/macos/x86_64/
+          aws s3 cp dist/${APP_NAME}-macos-x86_64.tar.gz.sha256 s3://${AWS_S3_BUCKET}/releases/macos/x86_64/
+          echo "macOS x86_64 binaries uploaded"
+        fi
+      
+      - |
+        if [ -f "dist/${APP_NAME}-macos-aarch64.tar.gz" ]; then
+          aws s3 cp dist/${APP_NAME}-macos-aarch64.tar.gz s3://${AWS_S3_BUCKET}/releases/macos/aarch64/
+          aws s3 cp dist/${APP_NAME}-macos-aarch64.tar.gz.sha256 s3://${AWS_S3_BUCKET}/releases/macos/aarch64/
+          echo "macOS ARM64 binaries uploaded"
+        fi
+      
+      - echo "All uploads completed"
 
 artifacts:
   files:
-    - 'dist/*'
-  name: ztl-binaries
+    - dist/*
+  discard-paths: no
 
 cache:
   paths:
