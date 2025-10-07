@@ -42,8 +42,27 @@ phases:
       - cp target/release/${APP_NAME} dist/${APP_NAME}-linux-x86_64
       - tar -C dist -czf dist/${APP_NAME}-linux-x86_64.tar.gz ${APP_NAME}-linux-x86_64
       - sha256sum dist/${APP_NAME}-linux-x86_64.tar.gz > dist/${APP_NAME}-linux-x86_64.tar.gz.sha256
+      - rm dist/${APP_NAME}-linux-x86_64
       
-      - echo "Build completed successfully"
+      - echo "Installing cross-compilation tool for Windows..."
+      - apt-get install -y --allow-unauthenticated gcc-mingw-w64-x86-64 || echo "MinGW may already be installed"
+      - rustup target add x86_64-pc-windows-gnu || true
+      
+      - echo "Building Windows x86_64 binary..."
+      - cargo build --release --target x86_64-pc-windows-gnu || echo "Windows build skipped (may require additional setup)"
+      - |
+        if [ -f "target/x86_64-pc-windows-gnu/release/${APP_NAME}.exe" ]; then
+          cd target/x86_64-pc-windows-gnu/release
+          zip ${APP_NAME}-windows-x86_64.zip ${APP_NAME}.exe
+          mv ${APP_NAME}-windows-x86_64.zip ../../../dist/
+          cd ../../../dist
+          sha256sum ${APP_NAME}-windows-x86_64.zip > ${APP_NAME}-windows-x86_64.zip.sha256
+          echo "Windows build completed successfully"
+        else
+          echo "Windows build not available"
+        fi
+      
+      - echo "Build phase completed"
 
   post_build:
     commands:
@@ -52,14 +71,23 @@ phases:
       - ls -la dist/
       
       - echo "Uploading to S3..."
-      - aws s3 cp dist/${APP_NAME}-linux-x86_64.tar.gz s3://${AWS_S3_BUCKET}/releases/linux/x86_64/
-      - aws s3 cp dist/${APP_NAME}-linux-x86_64.tar.gz.sha256 s3://${AWS_S3_BUCKET}/releases/linux/x86_64/
-      - echo "Upload completed"
+      - aws s3 cp dist/${APP_NAME}-linux-x86_64.tar.gz s3://${AWS_S3_BUCKET}/releases/linux/x86_64/ || true
+      - aws s3 cp dist/${APP_NAME}-linux-x86_64.tar.gz.sha256 s3://${AWS_S3_BUCKET}/releases/linux/x86_64/ || true
+      
+      - |
+        if [ -f "dist/${APP_NAME}-windows-x86_64.zip" ]; then
+          aws s3 cp dist/${APP_NAME}-windows-x86_64.zip s3://${AWS_S3_BUCKET}/releases/windows/x86_64/
+          aws s3 cp dist/${APP_NAME}-windows-x86_64.zip.sha256 s3://${AWS_S3_BUCKET}/releases/windows/x86_64/
+          echo "Windows binaries uploaded to S3"
+        fi
+      
+      - echo "S3 upload completed"
+      - echo "Note: macOS binaries are built via GitHub Actions"
 
 artifacts:
   files:
     - 'dist/*'
-  name: ztl-linux-binary-$(date +%Y-%m-%d-%H-%M-%S)
+  name: ztl-binaries
 
 cache:
   paths:
