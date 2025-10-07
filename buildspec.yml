@@ -109,8 +109,8 @@ phases:
       - echo "For production builds, consider using macOS runners or GitHub Actions"
       
       # Attempt macOS x86_64 build (may fail due to SDK requirements)
+      - echo "Attempting macOS x86_64 build..."
       - |
-        echo "Attempting macOS x86_64 build..."
         if cargo build --release --target x86_64-apple-darwin 2>/dev/null; then
           tar -C target/x86_64-apple-darwin/release -czf dist/${APP_NAME}-macos-x86_64.tar.gz ${APP_NAME}
           (cd dist && sha256sum ${APP_NAME}-macos-x86_64.tar.gz > ${APP_NAME}-macos-x86_64.tar.gz.sha256)
@@ -120,8 +120,8 @@ phases:
         fi
       
       # Attempt macOS aarch64 build (may fail due to SDK requirements)  
+      - echo "Attempting macOS aarch64 build..."
       - |
-        echo "Attempting macOS aarch64 build..."
         if cargo build --release --target aarch64-apple-darwin 2>/dev/null; then
           tar -C target/aarch64-apple-darwin/release -czf dist/${APP_NAME}-macos-aarch64.tar.gz ${APP_NAME}
           (cd dist && sha256sum ${APP_NAME}-macos-aarch64.tar.gz > ${APP_NAME}-macos-aarch64.tar.gz.sha256)
