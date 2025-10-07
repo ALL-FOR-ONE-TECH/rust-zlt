@@ -4,25 +4,26 @@ env:
   variables:
     CARGO_TERM_COLOR: always
     APP_NAME: ztl
-    RUST_VERSION: 1.75.0
     AWS_REGION: ap-south-1
     AWS_S3_BUCKET: ztl-exe
 
 phases:
   install:
     runtime-versions:
-      docker: 20
+      nodejs: 18
     commands:
       - echo "Installing Rust and dependencies..."
-      - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain $RUST_VERSION
+      - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
       - source $HOME/.cargo/env
       - rustup --version
       - cargo --version
       - rustc --version
+      
+      - echo "Installing system dependencies..."
       - apt-get update
-      - apt-get install -y pkg-config libssl-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libdbus-1-dev libbz2-dev zlib1g-dev build-essential
-      - cargo install cross --git https://github.com/cross-rs/cross
-      - apt-get install -y gcc-mingw-w64-x86-64 gcc-mingw-w64-i686
+      - apt-get install -y pkg-config libssl-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libdbus-1-dev libbz2-dev zlib1g-dev build-essential zip
+      
+      - echo "Installing AWS CLI..."
       - curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
       - unzip awscliv2.zip
       - ./aws/install
@@ -32,86 +33,38 @@ phases:
     commands:
       - echo "Pre-build phase started"
       - source $HOME/.cargo/env
-      - rustup target add x86_64-unknown-linux-gnu
-      - rustup target add aarch64-unknown-linux-gnu
-      - rustup target add x86_64-pc-windows-gnu
+      - mkdir -p dist
 
   build:
     commands:
       - echo "Build phase started"
       - source $HOME/.cargo/env
-      - mkdir -p dist
-      - echo "Building Linux x86_64..."
-      - cargo build --release --target x86_64-unknown-linux-gnu
-      - tar -C target/x86_64-unknown-linux-gnu/release -czf dist/ztl-linux-x86_64.tar.gz ztl
-      - echo "Building Linux aarch64..."
-      - |
-        cat > Cross.toml << 'EOF'
-        [target.aarch64-unknown-linux-gnu]
-        pre-build = [
-            "dpkg --add-architecture arm64",
-            "apt-get update",
-            "apt-get install --assume-yes pkg-config libssl-dev:arm64 libxcb1-dev:arm64 libxcb-render0-dev:arm64 libxcb-shape0-dev:arm64 libxcb-xfixes0-dev:arm64 libdbus-1-dev:arm64 libbz2-dev:arm64 zlib1g-dev:arm64 gcc-aarch64-linux-gnu"
-        ]
-        [target.aarch64-unknown-linux-gnu.env]
-        passthrough = [
-            "PKG_CONFIG_ALLOW_CROSS=1",
-            "PKG_CONFIG_PATH=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig"
-        ]
-        [target.x86_64-pc-windows-gnu]
-        pre-build = [
-            "apt-get update",
-            "apt-get install --assume-yes gcc-mingw-w64-x86-64"
-        ]
-        EOF
-      - cross build --release --target aarch64-unknown-linux-gnu
-      - tar -C target/aarch64-unknown-linux-gnu/release -czf dist/ztl-linux-aarch64.tar.gz ztl
-      - echo "Building Windows x86_64..."
-      - cross build --release --target x86_64-pc-windows-gnu
-      - |
-        cd target/x86_64-pc-windows-gnu/release
-        zip -r ../../../dist/ztl-windows-x86_64.zip ztl.exe
-      - echo "Generating checksums..."
-      - |
-        cd dist
-        sha256sum ztl-linux-x86_64.tar.gz > ztl-linux-x86_64.tar.gz.sha256
-        sha256sum ztl-linux-aarch64.tar.gz > ztl-linux-aarch64.tar.gz.sha256
-        sha256sum ztl-windows-x86_64.zip > ztl-windows-x86_64.zip.sha256
-      - echo "Build completed"
+      
+      - echo "Building native Linux x86_64 binary..."
+      - cargo build --release
+      - cp target/release/${APP_NAME} dist/${APP_NAME}-linux-x86_64
+      - tar -C dist -czf dist/${APP_NAME}-linux-x86_64.tar.gz ${APP_NAME}-linux-x86_64
+      - sha256sum dist/${APP_NAME}-linux-x86_64.tar.gz > dist/${APP_NAME}-linux-x86_64.tar.gz.sha256
+      
+      - echo "Build completed successfully"
 
   post_build:
     commands:
       - echo "Post-build phase started"
+      - echo "Listing built artifacts:"
       - ls -la dist/
+      
       - echo "Uploading to S3..."
-      - |
-        if [ -f "dist/ztl-linux-x86_64.tar.gz" ]; then
-          aws s3 cp dist/ztl-linux-x86_64.tar.gz s3://${AWS_S3_BUCKET}/releases/linux/x86_64/
-          aws s3 cp dist/ztl-linux-x86_64.tar.gz.sha256 s3://${AWS_S3_BUCKET}/releases/linux/x86_64/
-          echo "Uploaded Linux x86_64 binaries to S3"
-        fi
-      - |
-        if [ -f "dist/ztl-linux-aarch64.tar.gz" ]; then
-          aws s3 cp dist/ztl-linux-aarch64.tar.gz s3://${AWS_S3_BUCKET}/releases/linux/aarch64/
-          aws s3 cp dist/ztl-linux-aarch64.tar.gz.sha256 s3://${AWS_S3_BUCKET}/releases/linux/aarch64/
-          echo "Uploaded Linux aarch64 binaries to S3"
-        fi
-      - |
-        if [ -f "dist/ztl-windows-x86_64.zip" ]; then
-          aws s3 cp dist/ztl-windows-x86_64.zip s3://${AWS_S3_BUCKET}/releases/windows/x86_64/
-          aws s3 cp dist/ztl-windows-x86_64.zip.sha256 s3://${AWS_S3_BUCKET}/releases/windows/x86_64/
-          echo "Uploaded Windows x86_64 binaries to S3"
-        fi
-      - echo "S3 upload completed"
-      - echo "Post-build phase completed"
+      - aws s3 cp dist/${APP_NAME}-linux-x86_64.tar.gz s3://${AWS_S3_BUCKET}/releases/linux/x86_64/
+      - aws s3 cp dist/${APP_NAME}-linux-x86_64.tar.gz.sha256 s3://${AWS_S3_BUCKET}/releases/linux/x86_64/
+      - echo "Upload completed"
 
 artifacts:
   files:
     - 'dist/*'
-  name: ztl-multiplatform-binaries
+  name: ztl-linux-binary-$(date +%Y-%m-%d-%H-%M-%S)
 
 cache:
   paths:
     - '/root/.cargo/registry/**/*'
     - '/root/.cargo/git/**/*'
-    - 'target/**/*'
