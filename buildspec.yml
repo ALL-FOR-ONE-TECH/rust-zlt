@@ -65,9 +65,7 @@ phases:
       - which cmake || echo "cmake not found"
       - which nasm || echo "nasm not found"
       
-      # For zstd-sys - disable pkg-config for cross-compilation
-      - export ZSTD_SYS_USE_PKG_CONFIG=0
-      - export LIBZSTD_NO_PKG_CONFIG=1
+      # For zstd-sys - will be configured per target during cross-compilation
       
       # Additional macOS cross-compilation settings
       - export MACOSX_DEPLOYMENT_TARGET=10.7
