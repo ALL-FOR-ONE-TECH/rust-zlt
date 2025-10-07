@@ -1,0 +1,249 @@
+name: Build and Release Binaries
+
+on:
+  push:
+    branches:
+      - v1.2
+      - main
+      - master
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  APP_NAME: ztl
+  AWS_REGION: ap-south-1
+  AWS_S3_BUCKET: ztl-exe
+
+jobs:
+  linux-build:
+    name: Linux ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            use_cross: false
+            arch: x86_64
+            os_name: linux
+          - target: aarch64-unknown-linux-gnu
+            use_cross: true
+            arch: aarch64
+            os_name: linux
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          target: ${{ matrix.target }}
+          override: true
+
+      - name: Install system dependencies
+        if: matrix.use_cross == false
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config \
+            libssl-dev \
+            libxcb1-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libdbus-1-dev \
+            libbz2-dev \
+            zlib1g-dev \
+            build-essential
+
+      - name: Install cross-compilation dependencies
+        if: matrix.use_cross == true
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+          # Install cross for reliable cross-compilation
+          cargo install cross --git https://github.com/cross-rs/cross
+      - name: Build (cargo)
+        if: matrix.use_cross == false
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Build (cross-compilation)
+        if: matrix.use_cross == true
+        run: |
+          # Create Cross.toml for proper cross-compilation setup
+          cat > Cross.toml << 'EOF'
+          [target.aarch64-unknown-linux-gnu]
+          pre-build = [
+              "dpkg --add-architecture arm64",
+              "apt-get update",
+              "apt-get install --assume-yes pkg-config libssl-dev:arm64 libxcb1-dev:arm64 libxcb-render0-dev:arm64 libxcb-shape0-dev:arm64 libxcb-xfixes0-dev:arm64 libdbus-1-dev:arm64 libbz2-dev:arm64 zlib1g-dev:arm64 gcc-aarch64-linux-gnu"
+          ]
+          
+          [target.aarch64-unknown-linux-gnu.env]
+          passthrough = [
+              "PKG_CONFIG_ALLOW_CROSS=1",
+              "PKG_CONFIG_PATH=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig"
+          ]
+          EOF
+          
+          # Set environment variables for cross-compilation
+          export PKG_CONFIG_ALLOW_CROSS=1
+          export PKG_CONFIG_PATH=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig
+          export CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc
+          export CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++
+          export AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar
+          export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+          
+          cross build --release --target ${{ matrix.target }}
+      - name: Package
+        shell: bash
+        run: |
+          BIN_DIR=target/${{ matrix.target }}/release
+          OUT_DIR=dist
+          mkdir -p "$OUT_DIR"
+          BIN_NAME=${APP_NAME}
+          ARCHIVE_NAME=${APP_NAME}-${{ matrix.os_name }}-${{ matrix.arch }}
+          # tar.gz for linux
+          tar -C "$BIN_DIR" -czf "$OUT_DIR/${ARCHIVE_NAME}.tar.gz" "$BIN_NAME"
+          # add checksums
+          (cd "$OUT_DIR" && sha256sum "${ARCHIVE_NAME}.tar.gz" > "${ARCHIVE_NAME}.tar.gz.sha256")
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APP_NAME }}-${{ matrix.os_name }}-${{ matrix.arch }}
+          path: dist/*
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Upload to S3
+        run: |
+          # Upload binaries to S3
+          aws s3 cp dist/ s3://${{ env.AWS_S3_BUCKET }}/releases/linux/${{ matrix.arch }}/ --recursive
+          echo "Uploaded ${{ matrix.arch }} binaries to S3"
+
+  macos-build-intel:
+    name: macOS x86_64
+    runs-on: macos-13  # Intel runner
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          target: x86_64-apple-darwin
+          override: true
+
+      - name: Build
+        run: cargo build --release --target x86_64-apple-darwin
+
+      - name: Package
+        shell: bash
+        run: |
+          BIN_DIR=target/x86_64-apple-darwin/release
+          OUT_DIR=dist
+          mkdir -p "$OUT_DIR"
+          BIN_NAME=${APP_NAME}
+          ARCHIVE_NAME=${APP_NAME}-macos-x86_64
+          # tar.gz for macOS
+          tar -C "$BIN_DIR" -czf "$OUT_DIR/${ARCHIVE_NAME}.tar.gz" "$BIN_NAME"
+          shasum -a 256 "$OUT_DIR/${ARCHIVE_NAME}.tar.gz" > "$OUT_DIR/${ARCHIVE_NAME}.tar.gz.sha256"
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APP_NAME }}-macos-x86_64
+          path: dist/*
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Upload to S3
+        run: |
+          # Upload macOS Intel binaries to S3
+          aws s3 cp dist/ s3://${{ env.AWS_S3_BUCKET }}/releases/macos/x86_64/ --recursive
+          echo "Uploaded macOS x86_64 binaries to S3"
+
+  macos-build-arm:
+    name: macOS arm64
+    runs-on: macos-14  # Apple Silicon runner
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          target: aarch64-apple-darwin
+          override: true
+
+      - name: Build
+        run: cargo build --release --target aarch64-apple-darwin
+
+      - name: Package
+        shell: bash
+        run: |
+          BIN_DIR=target/aarch64-apple-darwin/release
+          OUT_DIR=dist
+          mkdir -p "$OUT_DIR"
+          BIN_NAME=${APP_NAME}
+          ARCHIVE_NAME=${APP_NAME}-macos-aarch64
+          tar -C "$BIN_DIR" -czf "$OUT_DIR/${ARCHIVE_NAME}.tar.gz" "$BIN_NAME"
+          shasum -a 256 "$OUT_DIR/${ARCHIVE_NAME}.tar.gz" > "$OUT_DIR/${ARCHIVE_NAME}.tar.gz.sha256"
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APP_NAME }}-macos-aarch64
+          path: dist/*
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Upload to S3
+        run: |
+          # Upload macOS ARM64 binaries to S3
+          aws s3 cp dist/ s3://${{ env.AWS_S3_BUCKET }}/releases/macos/aarch64/ --recursive
+          echo "Uploaded macOS aarch64 binaries to S3"
+
+
+  release:
+    name: Publish Release
+    needs: [linux-build, macos-build-intel, macos-build-arm]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      - name: List artifacts
+        run: ls -R dist
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/**
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
