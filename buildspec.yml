@@ -21,7 +21,31 @@ phases:
       
       - echo "Installing system dependencies..."
       - apt-get update -o Acquire::AllowInsecureRepositories=true -o Acquire::AllowDowngradeToInsecureRepositories=true || true
-      - apt-get install -y --allow-unauthenticated pkg-config libssl-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libdbus-1-dev libbz2-dev zlib1g-dev build-essential zip gcc-mingw-w64-x86-64 clang llvm lld || echo "Some packages may already be installed"
+      - apt-get install -y --allow-unauthenticated pkg-config libssl-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libdbus-1-dev libbz2-dev zlib1g-dev build-essential zip gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 clang llvm lld cmake nasm mingw-w64-tools libzstd-dev zstd || echo "Some packages may already be installed"
+      
+      - echo "Setting up cross-compilation environment..."
+      # Set up Windows cross-compilation environment variables
+      - export CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc
+      - export CXX_x86_64_pc_windows_gnu=x86_64-w64-mingw32-g++
+      - export AR_x86_64_pc_windows_gnu=x86_64-w64-mingw32-ar
+      - export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
+      
+      # Set up macOS cross-compilation environment variables
+      - export CC_x86_64_apple_darwin=clang
+      - export CXX_x86_64_apple_darwin=clang++
+      - export CC_aarch64_apple_darwin=clang
+      - export CXX_aarch64_apple_darwin=clang++
+      - export CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER=clang
+      - export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=clang
+      
+      # Create wrapper scripts for macOS cross-compilation
+      - mkdir -p /tmp/macos-cc
+      - echo '#!/bin/bash' > /tmp/macos-cc/x86_64-apple-darwin-cc
+      - echo 'exec clang -target x86_64-apple-darwin "$@"' >> /tmp/macos-cc/x86_64-apple-darwin-cc
+      - echo '#!/bin/bash' > /tmp/macos-cc/aarch64-apple-darwin-cc
+      - echo 'exec clang -target aarch64-apple-darwin "$@"' >> /tmp/macos-cc/aarch64-apple-darwin-cc
+      - chmod +x /tmp/macos-cc/*
+      - export PATH="/tmp/macos-cc:$PATH"
       
       - echo "Checking AWS CLI..."
       - aws --version || (curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip" && unzip awscliv2.zip && ./aws/install --update)
@@ -31,6 +55,23 @@ phases:
       - echo "Pre-build phase started"
       - . $HOME/.cargo/env
       - mkdir -p dist
+      
+      - echo "Setting up additional cross-compilation environment variables..."
+      # For aws-lc-sys (Windows)
+      - export CMAKE_TOOLCHAIN_FILE_x86_64_pc_windows_gnu=/usr/share/mingw-w64/toolchain-x86_64-w64-mingw32.cmake || true
+      - export AWS_LC_SYS_CMAKE_BUILDER=1
+      - export AWS_LC_SYS_NO_ASM=1
+      - export CMAKE_x86_64_pc_windows_gnu=cmake
+      - export NASM_x86_64_pc_windows_gnu=nasm
+      - which cmake || echo "cmake not found"
+      - which nasm || echo "nasm not found"
+      
+      # For zstd-sys (macOS) - try to use system zstd
+      - export ZSTD_SYS_USE_PKG_CONFIG=1
+      
+      # Additional macOS cross-compilation settings
+      - export MACOSX_DEPLOYMENT_TARGET=10.7
+      - export SDKROOT=/usr/lib/llvm-14/lib/clang/14.0.0 || true
       
       - echo "Adding Rust targets..."
       - rustup target add x86_64-unknown-linux-gnu
@@ -51,6 +92,13 @@ phases:
       - echo "Linux x86_64 build completed"
       
       - echo "=== Building Windows x86_64 ==="
+      - export CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc
+      - export CXX_x86_64_pc_windows_gnu=x86_64-w64-mingw32-g++
+      - export AR_x86_64_pc_windows_gnu=x86_64-w64-mingw32-ar
+      - export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
+      - export CMAKE_SYSTEM_NAME=Windows
+      - export CMAKE_C_COMPILER=x86_64-w64-mingw32-gcc
+      - export CMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++
       - cargo build --release --target x86_64-pc-windows-gnu || echo "Windows build failed (dependency issues)"
       - |
         if [ -f "target/x86_64-pc-windows-gnu/release/${APP_NAME}.exe" ]; then
@@ -65,6 +113,13 @@ phases:
         fi
       
       - echo "=== Building macOS x86_64 ==="
+      - export CC_x86_64_apple_darwin=clang
+      - export CXX_x86_64_apple_darwin=clang++
+      - export CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER=clang
+      - export CFLAGS_x86_64_apple_darwin="-target x86_64-apple-darwin"
+      - export CXXFLAGS_x86_64_apple_darwin="-target x86_64-apple-darwin"
+      - export CC="clang -target x86_64-apple-darwin"
+      - export CXX="clang++ -target x86_64-apple-darwin"
       - cargo build --release --target x86_64-apple-darwin || echo "macOS x86_64 build failed (may need macOS SDK)"
       - |
         if [ -f "target/x86_64-apple-darwin/release/${APP_NAME}" ]; then
@@ -77,6 +132,13 @@ phases:
         fi
       
       - echo "=== Building macOS ARM64 ==="
+      - export CC_aarch64_apple_darwin=clang
+      - export CXX_aarch64_apple_darwin=clang++
+      - export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=clang
+      - export CFLAGS_aarch64_apple_darwin="-target aarch64-apple-darwin"
+      - export CXXFLAGS_aarch64_apple_darwin="-target aarch64-apple-darwin"
+      - export CC="clang -target aarch64-apple-darwin"
+      - export CXX="clang++ -target aarch64-apple-darwin"
       - cargo build --release --target aarch64-apple-darwin || echo "macOS ARM64 build failed (may need macOS SDK)"
       - |
         if [ -f "target/aarch64-apple-darwin/release/${APP_NAME}" ]; then
