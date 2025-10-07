@@ -14,7 +14,7 @@ phases:
     commands:
       - echo "Installing Rust and dependencies..."
       - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
-      - source $HOME/.cargo/env
+      - . $HOME/.cargo/env
       - rustup --version
       - cargo --version
       - rustc --version
@@ -32,13 +32,13 @@ phases:
   pre_build:
     commands:
       - echo "Pre-build phase started"
-      - source $HOME/.cargo/env
+      - . $HOME/.cargo/env
       - mkdir -p dist
 
   build:
     commands:
       - echo "Build phase started"
-      - source $HOME/.cargo/env
+      - . $HOME/.cargo/env
       
       - echo "Building native Linux x86_64 binary..."
       - cargo build --release
