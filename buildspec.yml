@@ -1,0 +1,194 @@
+version: 0.2
+
+env:
+  variables:
+    CARGO_TERM_COLOR: always
+    APP_NAME: ztl
+    RUST_VERSION: 1.75.0
+    AWS_REGION: ap-south-1
+    AWS_S3_BUCKET: ztl-exe
+
+phases:
+  install:
+    runtime-versions:
+      docker: 20
+    commands:
+      - echo "Installing Rust and dependencies..."
+      - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain $RUST_VERSION
+      - source $HOME/.cargo/env
+      - rustup --version
+      - cargo --version
+      - rustc --version
+      
+      # Install system dependencies for Linux builds
+      - apt-get update
+      - apt-get install -y pkg-config libssl-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libdbus-1-dev libbz2-dev zlib1g-dev build-essential
+      
+      # Install cross-compilation tools for multiple targets
+      - cargo install cross --git https://github.com/cross-rs/cross
+      
+      # Install MinGW for Windows cross-compilation
+      - apt-get install -y gcc-mingw-w64-x86-64 gcc-mingw-w64-i686
+      
+      # Install AWS CLI for S3 uploads
+      - curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
+      - unzip awscliv2.zip
+      - ./aws/install
+      - aws --version
+
+  pre_build:
+    commands:
+      - echo "Pre-build phase started on `date`"
+      - echo "Setting up Rust targets..."
+      - source $HOME/.cargo/env
+      
+      # Add all required targets
+      - rustup target add x86_64-unknown-linux-gnu
+      - rustup target add aarch64-unknown-linux-gnu
+      - rustup target add x86_64-pc-windows-gnu
+      - rustup target add x86_64-apple-darwin
+      - rustup target add aarch64-apple-darwin
+      
+  build:
+    commands:
+      - echo "Build phase started on `date`"
+      - source $HOME/.cargo/env
+      - mkdir -p dist
+      
+      # ===== LINUX BUILDS =====
+      - echo "=== Building Linux binaries ==="
+      
+      # Build for x86_64 Linux
+      - echo "Building for x86_64-unknown-linux-gnu..."
+      - cargo build --release --target x86_64-unknown-linux-gnu
+      - tar -C target/x86_64-unknown-linux-gnu/release -czf dist/${APP_NAME}-linux-x86_64.tar.gz ${APP_NAME}
+      - (cd dist && sha256sum ${APP_NAME}-linux-x86_64.tar.gz > ${APP_NAME}-linux-x86_64.tar.gz.sha256)
+      
+      # Build for aarch64 Linux using cross
+      - echo "Building for aarch64-unknown-linux-gnu..."
+      - |
+        cat > Cross.toml << 'EOF'
+        [target.aarch64-unknown-linux-gnu]
+        pre-build = [
+            "dpkg --add-architecture arm64",
+            "apt-get update",
+            "apt-get install --assume-yes pkg-config libssl-dev:arm64 libxcb1-dev:arm64 libxcb-render0-dev:arm64 libxcb-shape0-dev:arm64 libxcb-xfixes0-dev:arm64 libdbus-1-dev:arm64 libbz2-dev:arm64 zlib1g-dev:arm64 gcc-aarch64-linux-gnu"
+        ]
+        
+        [target.aarch64-unknown-linux-gnu.env]
+        passthrough = [
+            "PKG_CONFIG_ALLOW_CROSS=1",
+            "PKG_CONFIG_PATH=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig"
+        ]
+        
+        [target.x86_64-pc-windows-gnu]
+        pre-build = [
+            "apt-get update",
+            "apt-get install --assume-yes gcc-mingw-w64-x86-64"
+        ]
+        EOF
+      - cross build --release --target aarch64-unknown-linux-gnu
+      - tar -C target/aarch64-unknown-linux-gnu/release -czf dist/${APP_NAME}-linux-aarch64.tar.gz ${APP_NAME}
+      - (cd dist && sha256sum ${APP_NAME}-linux-aarch64.tar.gz > ${APP_NAME}-linux-aarch64.tar.gz.sha256)
+      
+      # ===== WINDOWS BUILDS =====
+      - echo "=== Building Windows binaries ==="
+      
+      # Build for Windows x86_64
+      - echo "Building for x86_64-pc-windows-gnu..."
+      - cross build --release --target x86_64-pc-windows-gnu
+      - (cd target/x86_64-pc-windows-gnu/release && zip -r ../../../dist/${APP_NAME}-windows-x86_64.zip ${APP_NAME}.exe)
+      - (cd dist && sha256sum ${APP_NAME}-windows-x86_64.zip > ${APP_NAME}-windows-x86_64.zip.sha256)
+      
+      # ===== MACOS BUILDS (Cross-compilation attempt) =====
+      - echo "=== Attempting macOS cross-compilation ==="
+      
+      # Note: True macOS builds require macOS runners, but we'll attempt cross-compilation
+      # This may not work perfectly due to macOS SDK requirements
+      - echo "Warning: macOS cross-compilation from Linux has limitations"
+      - echo "For production builds, consider using macOS runners or GitHub Actions"
+      
+      # Attempt macOS x86_64 build (may fail due to SDK requirements)
+      - |
+        echo "Attempting macOS x86_64 build..."
+        if cargo build --release --target x86_64-apple-darwin 2>/dev/null; then
+          tar -C target/x86_64-apple-darwin/release -czf dist/${APP_NAME}-macos-x86_64.tar.gz ${APP_NAME}
+          (cd dist && sha256sum ${APP_NAME}-macos-x86_64.tar.gz > ${APP_NAME}-macos-x86_64.tar.gz.sha256)
+          echo "macOS x86_64 build succeeded"
+        else
+          echo "macOS x86_64 build failed (expected on Linux without proper SDK)"
+        fi
+      
+      # Attempt macOS aarch64 build (may fail due to SDK requirements)  
+      - |
+        echo "Attempting macOS aarch64 build..."
+        if cargo build --release --target aarch64-apple-darwin 2>/dev/null; then
+          tar -C target/aarch64-apple-darwin/release -czf dist/${APP_NAME}-macos-aarch64.tar.gz ${APP_NAME}
+          (cd dist && sha256sum ${APP_NAME}-macos-aarch64.tar.gz > ${APP_NAME}-macos-aarch64.tar.gz.sha256)
+          echo "macOS aarch64 build succeeded"
+        else
+          echo "macOS aarch64 build failed (expected on Linux without proper SDK)"
+        fi
+      
+      - echo "Build completed on `date`"
+
+  post_build:
+    commands:
+      - echo "Post-build phase started on `date`"
+      - echo "Listing built artifacts:"
+      - ls -la dist/
+      
+      # ===== S3 UPLOAD =====
+      - echo "=== Uploading to S3 ==="
+      
+      # Upload Linux binaries
+      - |
+        if [ -f "dist/${APP_NAME}-linux-x86_64.tar.gz" ]; then
+          aws s3 cp dist/${APP_NAME}-linux-x86_64.tar.gz s3://${AWS_S3_BUCKET}/releases/linux/x86_64/
+          aws s3 cp dist/${APP_NAME}-linux-x86_64.tar.gz.sha256 s3://${AWS_S3_BUCKET}/releases/linux/x86_64/
+          echo "Uploaded Linux x86_64 binaries to S3"
+        fi
+      
+      - |
+        if [ -f "dist/${APP_NAME}-linux-aarch64.tar.gz" ]; then
+          aws s3 cp dist/${APP_NAME}-linux-aarch64.tar.gz s3://${AWS_S3_BUCKET}/releases/linux/aarch64/
+          aws s3 cp dist/${APP_NAME}-linux-aarch64.tar.gz.sha256 s3://${AWS_S3_BUCKET}/releases/linux/aarch64/
+          echo "Uploaded Linux aarch64 binaries to S3"
+        fi
+      
+      # Upload Windows binaries
+      - |
+        if [ -f "dist/${APP_NAME}-windows-x86_64.zip" ]; then
+          aws s3 cp dist/${APP_NAME}-windows-x86_64.zip s3://${AWS_S3_BUCKET}/releases/windows/x86_64/
+          aws s3 cp dist/${APP_NAME}-windows-x86_64.zip.sha256 s3://${AWS_S3_BUCKET}/releases/windows/x86_64/
+          echo "Uploaded Windows x86_64 binaries to S3"
+        fi
+      
+      # Upload macOS binaries (if they exist)
+      - |
+        if [ -f "dist/${APP_NAME}-macos-x86_64.tar.gz" ]; then
+          aws s3 cp dist/${APP_NAME}-macos-x86_64.tar.gz s3://${AWS_S3_BUCKET}/releases/macos/x86_64/
+          aws s3 cp dist/${APP_NAME}-macos-x86_64.tar.gz.sha256 s3://${AWS_S3_BUCKET}/releases/macos/x86_64/
+          echo "Uploaded macOS x86_64 binaries to S3"
+        fi
+      
+      - |
+        if [ -f "dist/${APP_NAME}-macos-aarch64.tar.gz" ]; then
+          aws s3 cp dist/${APP_NAME}-macos-aarch64.tar.gz s3://${AWS_S3_BUCKET}/releases/macos/aarch64/
+          aws s3 cp dist/${APP_NAME}-macos-aarch64.tar.gz.sha256 s3://${AWS_S3_BUCKET}/releases/macos/aarch64/
+          echo "Uploaded macOS aarch64 binaries to S3"
+        fi
+      
+      - echo "S3 upload completed"
+      - echo "Post-build phase completed on `date`"
+
+artifacts:
+  files:
+    - 'dist/*'
+  name: ztl-multiplatform-binaries-$(date +%Y-%m-%d-%H-%M-%S)
+
+cache:
+  paths:
+    - '/root/.cargo/registry/**/*'
+    - '/root/.cargo/git/**/*'
+    - 'target/**/*'
