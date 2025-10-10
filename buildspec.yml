@@ -11,7 +11,11 @@ phases:
   pre_build:
     commands:
       - echo "Pre-build phase started"
-      - echo "Docker container has pre-compiled all binaries during image build"
+      - echo "Building Docker image with pre-compiled binaries..."
+      - docker build -t rust-zlt-builder .
+      - echo "Extracting compiled binaries from Docker image..."
+      - mkdir -p dist
+      - docker run --rm -v $(pwd)/dist:/host-dist rust-zlt-builder cp -r /workspace/dist/* /host-dist/
       - echo "Verifying built artifacts..."
       - ls -la dist/
       
