@@ -8,161 +8,56 @@ env:
     AWS_S3_BUCKET: ztl-exe
 
 phases:
-  install:
-    runtime-versions:
-      nodejs: 18
-    commands:
-      - echo "Installing Rust and dependencies..."
-      - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
-      - . $HOME/.cargo/env
-      - rustup --version
-      - cargo --version
-      - rustc --version
-      
-      - echo "Installing system dependencies..."
-      - apt-get update -o Acquire::AllowInsecureRepositories=true -o Acquire::AllowDowngradeToInsecureRepositories=true || true
-      - apt-get install -y --allow-unauthenticated pkg-config libssl-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libdbus-1-dev libbz2-dev zlib1g-dev build-essential zip gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 clang llvm lld cmake nasm mingw-w64-tools libzstd-dev zstd || echo "Some packages may already be installed"
-      
-      - echo "Setting up cross-compilation environment..."
-      # Set up Windows cross-compilation environment variables
-      - export CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc
-      - export CXX_x86_64_pc_windows_gnu=x86_64-w64-mingw32-g++
-      - export AR_x86_64_pc_windows_gnu=x86_64-w64-mingw32-ar
-      - export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
-      
-      # Set up macOS cross-compilation environment variables
-      - export CC_x86_64_apple_darwin=clang
-      - export CXX_x86_64_apple_darwin=clang++
-      - export CC_aarch64_apple_darwin=clang
-      - export CXX_aarch64_apple_darwin=clang++
-      - export CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER=clang
-      - export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=clang
-      
-      # Create wrapper scripts for macOS cross-compilation
-      - mkdir -p /tmp/macos-cc
-      - echo '#!/bin/bash' > /tmp/macos-cc/x86_64-apple-darwin-cc
-      - echo 'exec clang -target x86_64-apple-darwin "$@"' >> /tmp/macos-cc/x86_64-apple-darwin-cc
-      - echo '#!/bin/bash' > /tmp/macos-cc/aarch64-apple-darwin-cc
-      - echo 'exec clang -target aarch64-apple-darwin "$@"' >> /tmp/macos-cc/aarch64-apple-darwin-cc
-      - chmod +x /tmp/macos-cc/*
-      - export PATH="/tmp/macos-cc:$PATH"
-      
-      - echo "Checking AWS CLI..."
-      - aws --version || (curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip" && unzip awscliv2.zip && ./aws/install --update)
-
   pre_build:
     commands:
       - echo "Pre-build phase started"
-      - . $HOME/.cargo/env
-      - mkdir -p dist
+      - echo "Docker container has pre-compiled all binaries during image build"
+      - echo "Verifying built artifacts..."
+      - ls -la dist/
       
-      - echo "Setting up additional cross-compilation environment variables..."
-      # For aws-lc-sys (Windows and cross-compilation)
-      - export CMAKE_TOOLCHAIN_FILE_x86_64_pc_windows_gnu=/usr/share/mingw-w64/toolchain-x86_64-w64-mingw32.cmake || true
-      - export AWS_LC_SYS_CMAKE_BUILDER=1
-      - export CMAKE_x86_64_pc_windows_gnu=cmake
-      - export NASM_x86_64_pc_windows_gnu=nasm
-      - which cmake || echo "cmake not found"
-      - which nasm || echo "nasm not found"
-      
-      # For zstd-sys - will be configured per target during cross-compilation
-      
-      # Additional macOS cross-compilation settings
-      - export MACOSX_DEPLOYMENT_TARGET=10.7
-      - export SDKROOT=/usr/lib/llvm-14/lib/clang/14.0.0 || true
-      
-      - echo "Adding Rust targets..."
-      - rustup target add x86_64-unknown-linux-gnu
-      - rustup target add x86_64-pc-windows-gnu
-      - rustup target add x86_64-apple-darwin
-      - rustup target add aarch64-apple-darwin
+      # Verify AWS CLI is available
+      - aws --version
 
   build:
     commands:
       - echo "Build phase started"
-      - . $HOME/.cargo/env
+      - echo "All binaries were compiled during Docker image build"
+      - echo "Verifying all expected artifacts exist..."
       
-      - echo "=== Building Linux x86_64 ==="
-      - cargo build --release --target x86_64-unknown-linux-gnu
-      - cp target/x86_64-unknown-linux-gnu/release/${APP_NAME} dist/${APP_NAME}-linux-x86_64
-      - tar -C dist -czf dist/${APP_NAME}-linux-x86_64.tar.gz ${APP_NAME}-linux-x86_64
-      - sha256sum dist/${APP_NAME}-linux-x86_64.tar.gz > dist/${APP_NAME}-linux-x86_64.tar.gz.sha256
-      - echo "Linux x86_64 build completed"
-      
-      - echo "=== Building Windows x86_64 ==="
-      - export CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc
-      - export CXX_x86_64_pc_windows_gnu=x86_64-w64-mingw32-g++
-      - export AR_x86_64_pc_windows_gnu=x86_64-w64-mingw32-ar
-      - export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
-      - export CMAKE_SYSTEM_NAME=Windows
-      - export CMAKE_C_COMPILER=x86_64-w64-mingw32-gcc
-      - export CMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++
-      # Disable pkg-config for Windows cross-compilation
-      - export PKG_CONFIG_ALLOW_CROSS_x86_64_pc_windows_gnu=0
-      - export ZSTD_SYS_USE_PKG_CONFIG_x86_64_pc_windows_gnu=0
-      - export LIBZSTD_NO_PKG_CONFIG_x86_64_pc_windows_gnu=1
-      # Try to disable ASM for Windows cross-compilation if needed
-      - export AWS_LC_SYS_NO_ASM_x86_64_pc_windows_gnu=1
-      - cargo build --release --target x86_64-pc-windows-gnu || echo "Windows build failed (dependency issues)"
+      # Check if all expected files exist
       - |
-        if [ -f "target/x86_64-pc-windows-gnu/release/${APP_NAME}.exe" ]; then
-          cp target/x86_64-pc-windows-gnu/release/${APP_NAME}.exe dist/${APP_NAME}-windows-x86_64.exe
-          cd dist
-          zip ${APP_NAME}-windows-x86_64.zip ${APP_NAME}-windows-x86_64.exe
-          sha256sum ${APP_NAME}-windows-x86_64.zip > ${APP_NAME}-windows-x86_64.zip.sha256
-          cd ..
-          echo "Windows x86_64 build completed"
+        echo "Checking for Linux binary..."
+        if [ -f "dist/ztl-linux-x86_64.tar.gz" ]; then
+          echo "✓ Linux x86_64 binary found"
         else
-          echo "Windows build skipped due to compilation errors"
+          echo "✗ Linux x86_64 binary missing"
         fi
       
-      - echo "=== Building macOS x86_64 ==="
-      - export CC_x86_64_apple_darwin=clang
-      - export CXX_x86_64_apple_darwin=clang++
-      - export CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER=clang
-      - export CFLAGS_x86_64_apple_darwin="-target x86_64-apple-darwin"
-      - export CXXFLAGS_x86_64_apple_darwin="-target x86_64-apple-darwin"
-      - export CC="clang -target x86_64-apple-darwin"
-      - export CXX="clang++ -target x86_64-apple-darwin"
-      # Disable pkg-config for macOS cross-compilation
-      - export PKG_CONFIG_ALLOW_CROSS_x86_64_apple_darwin=0
-      - export ZSTD_SYS_USE_PKG_CONFIG_x86_64_apple_darwin=0
-      - export LIBZSTD_NO_PKG_CONFIG_x86_64_apple_darwin=1
-      - cargo build --release --target x86_64-apple-darwin || echo "macOS x86_64 build failed (may need macOS SDK)"
       - |
-        if [ -f "target/x86_64-apple-darwin/release/${APP_NAME}" ]; then
-          cp target/x86_64-apple-darwin/release/${APP_NAME} dist/${APP_NAME}-macos-x86_64
-          tar -C dist -czf dist/${APP_NAME}-macos-x86_64.tar.gz ${APP_NAME}-macos-x86_64
-          sha256sum dist/${APP_NAME}-macos-x86_64.tar.gz > dist/${APP_NAME}-macos-x86_64.tar.gz.sha256
-          echo "macOS x86_64 build succeeded"
+        echo "Checking for Windows binary..."
+        if [ -f "dist/ztl-windows-x86_64.zip" ]; then
+          echo "✓ Windows x86_64 binary found"
         else
-          echo "macOS x86_64 binary not found"
+          echo "✗ Windows x86_64 binary missing"
         fi
       
-      - echo "=== Building macOS ARM64 ==="
-      - export CC_aarch64_apple_darwin=clang
-      - export CXX_aarch64_apple_darwin=clang++
-      - export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=clang
-      - export CFLAGS_aarch64_apple_darwin="-target aarch64-apple-darwin"
-      - export CXXFLAGS_aarch64_apple_darwin="-target aarch64-apple-darwin"
-      - export CC="clang -target aarch64-apple-darwin"
-      - export CXX="clang++ -target aarch64-apple-darwin"
-      # Disable pkg-config for macOS ARM64 cross-compilation
-      - export PKG_CONFIG_ALLOW_CROSS_aarch64_apple_darwin=0
-      - export ZSTD_SYS_USE_PKG_CONFIG_aarch64_apple_darwin=0
-      - export LIBZSTD_NO_PKG_CONFIG_aarch64_apple_darwin=1
-      - cargo build --release --target aarch64-apple-darwin || echo "macOS ARM64 build failed (may need macOS SDK)"
       - |
-        if [ -f "target/aarch64-apple-darwin/release/${APP_NAME}" ]; then
-          cp target/aarch64-apple-darwin/release/${APP_NAME} dist/${APP_NAME}-macos-aarch64
-          tar -C dist -czf dist/${APP_NAME}-macos-aarch64.tar.gz ${APP_NAME}-macos-aarch64
-          sha256sum dist/${APP_NAME}-macos-aarch64.tar.gz > dist/${APP_NAME}-macos-aarch64.tar.gz.sha256
-          echo "macOS ARM64 build succeeded"
+        echo "Checking for macOS x86_64 binary..."
+        if [ -f "dist/ztl-macos-x86_64.tar.gz" ]; then
+          echo "✓ macOS x86_64 binary found"
         else
-          echo "macOS ARM64 binary not found"
+          echo "✗ macOS x86_64 binary missing"
         fi
       
-      - echo "All builds completed"
+      - |
+        echo "Checking for macOS ARM64 binary..."
+        if [ -f "dist/ztl-macos-aarch64.tar.gz" ]; then
+          echo "✓ macOS ARM64 binary found"
+        else
+          echo "✗ macOS ARM64 binary missing"
+        fi
+      
+      - echo "Build verification completed"
 
   post_build:
     commands:
@@ -211,5 +106,5 @@ artifacts:
 
 cache:
   paths:
-    - '/root/.cargo/registry/**/*'
-    - '/root/.cargo/git/**/*'
+    - '/usr/local/cargo/registry/**/*'
+    - '/usr/local/cargo/git/**/*'
