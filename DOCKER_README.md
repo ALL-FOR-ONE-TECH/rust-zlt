@@ -134,25 +134,28 @@ The Docker container supports these environment variables:
 
 2. **macOS cross-compilation fails:**
    - macOS SDK is not included (licensing restrictions)
-   - Some dependencies may not cross-compile to macOS without the SDK
 
 3. **Build cache issues:**
    - Clear Docker volumes: `docker-compose down -v`
    - Rebuild image: `docker-compose build --no-cache`
 
-### Performance Optimization
+### What Happens Automatically:
 
-- Use Docker BuildKit for faster builds: `DOCKER_BUILDKIT=1 docker build .`
-- Mount cargo cache volumes for faster subsequent builds
-- Use multi-stage builds to reduce final image size
+1. **GitHub webhook** triggers CodeBuild on push
+2. **CodeBuild pulls** your repository
+3. **Docker builds** your image (compiles Linux binary reliably)
+4. **buildspec.yml runs**:
+   - Extracts Linux binary from Docker
+   - Builds Windows/macOS in CodeBuild environment
+   - Uploads all successful builds to S3 bucket `ztl-exe`
+5. **Artifacts available** in S3 for downloads
 
-## Security Considerations
+### Security Considerations
 
 - Never include AWS credentials in the Docker image
 - Use IAM roles for CodeBuild instead of hardcoded credentials
 - Regularly update base images for security patches
 - Use specific version tags instead of `latest` in production
-
 ## Monitoring and Logging
 
 The container includes comprehensive logging for:

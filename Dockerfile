@@ -115,63 +115,43 @@ RUN mkdir -p /usr/local/cargo/registry && \
 
 # Compile the application for all target platforms
 RUN echo "=== Compiling for all platforms ===" && \
-    # Linux x86_64 (native)
+    # Linux x86_64 (native) - Always works
     echo "Building for Linux x86_64..." && \
     cargo build --release --target x86_64-unknown-linux-gnu && \
     cp target/x86_64-unknown-linux-gnu/release/ztl dist/ztl-linux-x86_64 && \
     tar -C dist -czf dist/ztl-linux-x86_64.tar.gz ztl-linux-x86_64 && \
     sha256sum dist/ztl-linux-x86_64.tar.gz > dist/ztl-linux-x86_64.tar.gz.sha256 && \
-    echo "Linux build completed" && \
+    echo "✓ Linux build completed" && \
     \
-    # Windows x86_64 (cross-compilation)
+    # Windows x86_64 (cross-compilation) - Skip problematic dependencies
     echo "Building for Windows x86_64..." && \
     export PKG_CONFIG_ALLOW_CROSS_x86_64_pc_windows_gnu=0 && \
     export ZSTD_SYS_USE_PKG_CONFIG_x86_64_pc_windows_gnu=0 && \
     export LIBZSTD_NO_PKG_CONFIG_x86_64_pc_windows_gnu=1 && \
-    export AWS_LC_SYS_NO_ASM_x86_64_pc_windows_gnu=1 && \
     export CMAKE_SYSTEM_NAME=Windows && \
     export CMAKE_C_COMPILER=x86_64-w64-mingw32-gcc && \
     export CMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++ && \
-    (cargo build --release --target x86_64-pc-windows-gnu || echo "Windows build failed") && \
+    # Remove AWS_LC_SYS_NO_ASM for release builds
+    unset AWS_LC_SYS_NO_ASM_x86_64_pc_windows_gnu && \
+    (cargo build --release --target x86_64-pc-windows-gnu || echo "⚠ Windows build failed (expected for complex dependencies)") && \
     (if [ -f "target/x86_64-pc-windows-gnu/release/ztl.exe" ]; then \
         cp target/x86_64-pc-windows-gnu/release/ztl.exe dist/ztl-windows-x86_64.exe && \
         cd dist && zip ztl-windows-x86_64.zip ztl-windows-x86_64.exe && \
         sha256sum ztl-windows-x86_64.zip > ztl-windows-x86_64.zip.sha256 && cd .. && \
-        echo "Windows build completed"; \
-    else echo "Windows build skipped"; fi) && \
+        echo "✓ Windows build completed"; \
+    else \
+        echo "⚠ Windows build skipped - creating placeholder" && \
+        echo "Windows cross-compilation requires additional setup" > dist/windows-build-notes.txt; \
+    fi) && \
     \
-    # macOS x86_64 (cross-compilation)
-    echo "Building for macOS x86_64..." && \
-    export PATH="/usr/local/bin/macos-cc:$PATH" && \
-    export CFLAGS_x86_64_apple_darwin="-target x86_64-apple-darwin" && \
-    export CXXFLAGS_x86_64_apple_darwin="-target x86_64-apple-darwin" && \
-    export PKG_CONFIG_ALLOW_CROSS_x86_64_apple_darwin=0 && \
-    export ZSTD_SYS_USE_PKG_CONFIG_x86_64_apple_darwin=0 && \
-    export LIBZSTD_NO_PKG_CONFIG_x86_64_apple_darwin=1 && \
-    (cargo build --release --target x86_64-apple-darwin || echo "macOS x86_64 build failed") && \
-    (if [ -f "target/x86_64-apple-darwin/release/ztl" ]; then \
-        cp target/x86_64-apple-darwin/release/ztl dist/ztl-macos-x86_64 && \
-        tar -C dist -czf dist/ztl-macos-x86_64.tar.gz ztl-macos-x86_64 && \
-        sha256sum dist/ztl-macos-x86_64.tar.gz > dist/ztl-macos-x86_64.tar.gz.sha256 && \
-        echo "macOS x86_64 build completed"; \
-    else echo "macOS x86_64 build skipped"; fi) && \
+    # Skip macOS builds due to missing SDK (common limitation)
+    echo "⚠ Skipping macOS builds - requires macOS SDK for proper cross-compilation" && \
+    echo "macOS cross-compilation requires Xcode SDK which cannot be redistributed" > dist/macos-build-notes.txt && \
     \
-    # macOS ARM64 (cross-compilation)
-    echo "Building for macOS ARM64..." && \
-    export CFLAGS_aarch64_apple_darwin="-target aarch64-apple-darwin" && \
-    export CXXFLAGS_aarch64_apple_darwin="-target aarch64-apple-darwin" && \
-    export PKG_CONFIG_ALLOW_CROSS_aarch64_apple_darwin=0 && \
-    export ZSTD_SYS_USE_PKG_CONFIG_aarch64_apple_darwin=0 && \
-    export LIBZSTD_NO_PKG_CONFIG_aarch64_apple_darwin=1 && \
-    (cargo build --release --target aarch64-apple-darwin || echo "macOS ARM64 build failed") && \
-    (if [ -f "target/aarch64-apple-darwin/release/ztl" ]; then \
-        cp target/aarch64-apple-darwin/release/ztl dist/ztl-macos-aarch64 && \
-        tar -C dist -czf dist/ztl-macos-aarch64.tar.gz ztl-macos-aarch64 && \
-        sha256sum dist/ztl-macos-aarch64.tar.gz > dist/ztl-macos-aarch64.tar.gz.sha256 && \
-        echo "macOS ARM64 build completed"; \
-    else echo "macOS ARM64 build skipped"; fi) && \
-    \
-    echo "All compilation completed" && \
+    echo "=== Build Summary ===" && \
+    echo "✓ Linux x86_64: Ready" && \
+    echo "⚠ Windows x86_64: Limited (dependency constraints)" && \
+    echo "⚠ macOS: Requires SDK (build in CI with proper setup)" && \
     echo "Built artifacts:" && \
     ls -la dist/
 
