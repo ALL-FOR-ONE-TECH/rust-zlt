@@ -1,0 +1,94 @@
+name: Trigger Public Repo Build
+
+on:
+  push:
+    branches:
+      - main
+      - master
+      - develop
+      - 'release/*'
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      target_branch:
+        description: 'Branch/tag/commit to build from private repo'
+        required: false
+        default: 'main'
+        type: string
+      build_platforms:
+        description: 'Platforms to build (comma-separated: linux,windows,macos)'
+        required: false
+        default: 'linux,windows,macos'
+        type: string
+      customer_name:
+        description: 'Customer Name (for branding/folder structure)'
+        required: false
+        type: string
+      upload_to_s3:
+        description: 'Upload artifacts to S3'
+        required: false
+        default: true
+        type: boolean
+
+jobs:
+  trigger-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Determine build parameters
+        id: params
+        run: |
+          # Determine the ref to build
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TARGET_REF="${{ github.event.inputs.target_branch }}"
+            BUILD_PLATFORMS="${{ github.event.inputs.build_platforms }}"
+            CUSTOMER_NAME="${{ github.event.inputs.customer_name }}"
+            UPLOAD_TO_S3="${{ github.event.inputs.upload_to_s3 }}"
+          else
+            # For push events, use the pushed ref
+            TARGET_REF="${{ github.ref_name }}"
+            BUILD_PLATFORMS="linux,windows,macos"
+            CUSTOMER_NAME=""
+            UPLOAD_TO_S3="true"
+          fi
+          
+          echo "target_ref=$TARGET_REF" >> $GITHUB_OUTPUT
+          echo "build_platforms=$BUILD_PLATFORMS" >> $GITHUB_OUTPUT
+          echo "customer_name=$CUSTOMER_NAME" >> $GITHUB_OUTPUT
+          echo "upload_to_s3=$UPLOAD_TO_S3" >> $GITHUB_OUTPUT
+          
+          echo "Triggering build with parameters:"
+          echo "  Target ref: $TARGET_REF"
+          echo "  Build platforms: $BUILD_PLATFORMS"
+          echo "  Customer name: $CUSTOMER_NAME"
+          echo "  Upload to S3: $UPLOAD_TO_S3"
+
+      - name: Trigger Public Repo Build
+        uses: peter-evans/repository-dispatch@v3
+        with:
+          token: ${{ secrets.PUBLIC_REPO_DISPATCH_TOKEN }}
+          repository: ${{ secrets.PUBLIC_REPO_NAME }}  # Should be: your-username/public-ztl-cicd
+          event-type: build-request
+          client-payload: |
+            {
+              "private_repo_ref": "${{ steps.params.outputs.target_ref }}",
+              "build_platforms": "${{ steps.params.outputs.build_platforms }}",
+              "customer_name": "${{ steps.params.outputs.customer_name }}",
+              "upload_to_s3": "${{ steps.params.outputs.upload_to_s3 }}",
+              "triggered_by": "${{ github.actor }}",
+              "trigger_event": "${{ github.event_name }}",
+              "commit_sha": "${{ github.sha }}",
+              "commit_message": "${{ github.event.head_commit.message || 'Manual trigger' }}"
+            }
+
+      - name: Build Triggered
+        run: |
+          echo "✅ Build request sent to public repository!"
+          echo "📋 Build parameters:"
+          echo "   - Private repo ref: ${{ steps.params.outputs.target_ref }}"
+          echo "   - Platforms: ${{ steps.params.outputs.build_platforms }}"
+          echo "   - Customer: ${{ steps.params.outputs.customer_name || 'Default' }}"
+          echo "   - Upload to S3: ${{ steps.params.outputs.upload_to_s3 }}"
+          echo ""
+          echo "🔗 Check the build status in the public repository's Actions tab"
+          echo "📦 Artifacts will be available in S3 bucket: ztl-exe"
