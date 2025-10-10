@@ -11,92 +11,51 @@ phases:
   pre_build:
     commands:
       - echo "Pre-build phase started"
-      - echo "Building Docker image with pre-compiled binaries..."
+      - echo "Building Docker image with all platform binaries..."
       - docker build -t rust-zlt-builder .
       - echo "Extracting compiled binaries from Docker image..."
       - mkdir -p dist
       - docker run --rm -v $(pwd)/dist:/host-dist rust-zlt-builder cp -r /workspace/dist/* /host-dist/
       - echo "Verifying built artifacts..."
       - ls -la dist/
-      
-      # Verify AWS CLI is available
       - aws --version
 
   build:
     commands:
       - echo "Build phase started"
-      - echo "Linux binary pre-compiled in Docker, building remaining platforms..."
+      - echo "All binaries compiled in Docker container"
       
-      # Verify Linux binary from Docker
       - |
-        echo "Checking for Linux binary from Docker..."
+        echo "Verifying all platform binaries..."
         if [ -f "dist/ztl-linux-x86_64.tar.gz" ]; then
-          echo "✓ Linux x86_64 binary found (from Docker)"
+          echo "✓ Linux x86_64 binary ready"
         else
-          echo "✗ Linux x86_64 binary missing - Docker build failed"
+          echo "✗ Linux x86_64 binary missing"
+          exit 1
+        fi
+        
+        if [ -f "dist/ztl-windows-x86_64.zip" ]; then
+          echo "✓ Windows x86_64 binary ready"
+        else
+          echo "✗ Windows x86_64 binary missing"
+          exit 1
+        fi
+        
+        if [ -f "dist/ztl-macos-x86_64.tar.gz" ]; then
+          echo "✓ macOS x86_64 binary ready"
+        else
+          echo "✗ macOS x86_64 binary missing"
+          exit 1
+        fi
+        
+        if [ -f "dist/ztl-macos-aarch64.tar.gz" ]; then
+          echo "✓ macOS ARM64 binary ready"
+        else
+          echo "✗ macOS ARM64 binary missing"
           exit 1
         fi
       
-      # Build Windows x86_64 in CodeBuild (better environment)
-      - echo "=== Building Windows x86_64 in CodeBuild ==="
-      - export PKG_CONFIG_ALLOW_CROSS_x86_64_pc_windows_gnu=0
-      - export ZSTD_SYS_USE_PKG_CONFIG_x86_64_pc_windows_gnu=0
-      - export LIBZSTD_NO_PKG_CONFIG_x86_64_pc_windows_gnu=1
-      - export CMAKE_SYSTEM_NAME=Windows
-      - export CMAKE_C_COMPILER=x86_64-w64-mingw32-gcc
-      - export CMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++
-      - cargo build --release --target x86_64-pc-windows-gnu || echo "Windows build failed"
-      - |
-        if [ -f "target/x86_64-pc-windows-gnu/release/${APP_NAME}.exe" ]; then
-          cp target/x86_64-pc-windows-gnu/release/${APP_NAME}.exe dist/${APP_NAME}-windows-x86_64.exe
-          cd dist
-          zip ${APP_NAME}-windows-x86_64.zip ${APP_NAME}-windows-x86_64.exe
-          sha256sum ${APP_NAME}-windows-x86_64.zip > ${APP_NAME}-windows-x86_64.zip.sha256
-          cd ..
-          echo "✓ Windows x86_64 build completed"
-        else
-          echo "⚠ Windows x86_64 build skipped due to compilation errors"
-        fi
-      
-      # Build macOS x86_64 in CodeBuild
-      - echo "=== Building macOS x86_64 in CodeBuild ==="
-      - export PATH="/usr/local/bin/macos-cc:$PATH"
-      - export CFLAGS_x86_64_apple_darwin="-target x86_64-apple-darwin"
-      - export CXXFLAGS_x86_64_apple_darwin="-target x86_64-apple-darwin"
-      - export PKG_CONFIG_ALLOW_CROSS_x86_64_apple_darwin=0
-      - export ZSTD_SYS_USE_PKG_CONFIG_x86_64_apple_darwin=0
-      - export LIBZSTD_NO_PKG_CONFIG_x86_64_apple_darwin=1
-      - cargo build --release --target x86_64-apple-darwin || echo "macOS x86_64 build failed"
-      - |
-        if [ -f "target/x86_64-apple-darwin/release/${APP_NAME}" ]; then
-          cp target/x86_64-apple-darwin/release/${APP_NAME} dist/${APP_NAME}-macos-x86_64
-          tar -C dist -czf dist/${APP_NAME}-macos-x86_64.tar.gz ${APP_NAME}-macos-x86_64
-          sha256sum dist/${APP_NAME}-macos-x86_64.tar.gz > dist/${APP_NAME}-macos-x86_64.tar.gz.sha256
-          echo "✓ macOS x86_64 build completed"
-        else
-          echo "⚠ macOS x86_64 build skipped (may need macOS SDK)"
-        fi
-      
-      # Build macOS ARM64 in CodeBuild
-      - echo "=== Building macOS ARM64 in CodeBuild ==="
-      - export CFLAGS_aarch64_apple_darwin="-target aarch64-apple-darwin"
-      - export CXXFLAGS_aarch64_apple_darwin="-target aarch64-apple-darwin"
-      - export PKG_CONFIG_ALLOW_CROSS_aarch64_apple_darwin=0
-      - export ZSTD_SYS_USE_PKG_CONFIG_aarch64_apple_darwin=0
-      - export LIBZSTD_NO_PKG_CONFIG_aarch64_apple_darwin=1
-      - cargo build --release --target aarch64-apple-darwin || echo "macOS ARM64 build failed"
-      - |
-        if [ -f "target/aarch64-apple-darwin/release/${APP_NAME}" ]; then
-          cp target/aarch64-apple-darwin/release/${APP_NAME} dist/${APP_NAME}-macos-aarch64
-          tar -C dist -czf dist/${APP_NAME}-macos-aarch64.tar.gz ${APP_NAME}-macos-aarch64
-          sha256sum dist/${APP_NAME}-macos-aarch64.tar.gz > dist/${APP_NAME}-macos-aarch64.tar.gz.sha256
-          echo "✓ macOS ARM64 build completed"
-        else
-          echo "⚠ macOS ARM64 build skipped (may need macOS SDK)"
-        fi
-      
-      - echo "=== Build Summary ==="
-      - echo "All platform builds completed"
+      - echo "All platform builds verified successfully"
 
   post_build:
     commands:
