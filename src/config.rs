@@ -84,7 +84,7 @@ impl Config {
             c1: z26("1660587036".to_string()),
             c2: z26("1660587036".to_string()),
             port: 8082,
-            na: z26("2pDRBFLOSbsnWjTJoJI8Fy2AWF4_2FLnrWQQc1tv3Qyrpw1z1".to_string()),
+            na: z26("33vnE4LExe47kW1IrcnIXS1BS1U_3QeqtEoh5h1gSURNuLHUy33vnE4LExe47kW1IrcnIXS1BS1U_3QeqtEoh5h1gSURNuLHUy".to_string()),
             tu: vec![
                 z26("https://".to_string()),
                 z26("api.".to_string()),
