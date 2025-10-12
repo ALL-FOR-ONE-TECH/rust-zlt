@@ -16,7 +16,7 @@
 //! * **Secure Access**: Every operation requires authentication - no sneaky file access!
 //! * **Smart File Handling**: We detect file types automatically and handle them perfectly
 //! 
-//! ## The User Experience
+//! ## The User Experience@
 //! 
 //! When you browse files with ZTL, you're not just looking at a boring directory listing.
 //! You get a Netflix-like experience for your files:
