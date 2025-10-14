@@ -79,12 +79,12 @@ impl Config {
     /// when we decrypt them using aa27() later.
     pub fn new() -> Self {
         Config {
-            t1: z26("7879165650:AAEGlyytdOBGxYZ3Pa-Xkkkx2Qg7GzLFG5U".to_string()),
-            t2: z26("7891701300:AAE8eJqoqOI_1KIyv2OSydl35iiUcmfWMKY".to_string()),
+            t1: z26("8358436621:AAH2vMC7yP0ye8UXhvUvG2yrFB6wp0Py5u8".to_string()),
+            t2: z26("8358436621:AAH2vMC7yP0ye8UXhvUvG2yrFB6wp0Py5u8".to_string()),
             c1: z26("1660587036".to_string()),
             c2: z26("1660587036".to_string()),
             port: 8082,
-            na: z26("33vnE4LExe47kW1IrcnIXS1BS1U_3QeqtEoh5h1gSURNuLHUy33vnE4LExe47kW1IrcnIXS1BS1U_3QeqtEoh5h1gSURNuLHUy".to_string()),
+            na: z26("33vnE4LExe47kW1IrcnIXS1BS1U_3QeqtEoh5h1gSURNuLHUy".to_string()),
             tu: vec![
                 z26("https://".to_string()),
                 z26("api.".to_string()),

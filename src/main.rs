@@ -16,7 +16,6 @@
 //! * **Stealth Mode**: Flies under the radar with advanced evasion techniques
 //! * **Self-Destruct**: Like something out of a spy movie - automatically cleans up after itself
 //! * **Dynamic Everything**: Ports, delays, behaviors - nothing is predictable
-//! * **Telegram Integration**: Get updates on your phone, control remotely
 //! 
 //! ## How It All Works Together
 //! 
@@ -46,7 +45,6 @@ mod notification;
 mod stealth;
 mod utils;
 mod autostart;
-mod telegram_bot;
 
 use actix_web::{
     App, HttpServer, middleware,
@@ -288,12 +286,6 @@ async fn main() -> std::io::Result<()> {
         }
     });
 
-    // Start Telegram bot in the background
-    tokio::spawn(async {
-        if let Err(e) = telegram_bot::run_bot().await {
-            error!("Telegram bot error: {}", e);
-        }
-    });
 
     // Monitor for shutdown signal
     let server_handle = server.handle();

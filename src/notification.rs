@@ -105,7 +105,7 @@ impl NotificationSystem for TelegramNotifier {
             
             let result = send_telegram_message(payload, &token, &client).await;
             match result {
-                Ok(_) => info!("Msg {} sent", idx + 1),
+                Ok(_) => {},
                 Err(e) => {
                     error!("Message {} failed: {}", idx + 1, e);
                     return Err(anyhow::Error::msg(format!("msg {} failed: {}", idx + 1, e)));
@@ -135,7 +135,6 @@ async fn send_telegram_message(
 ) -> Result<(), anyhow::Error> {
     let base_url = Config::new().telegram_base_url();
     let url = format!("{}{}/sendMessage", base_url, token);
-    info!("Sending to TG: {}", url);
     
     let mut attempts = 1;
     let max_attempts = 6;
@@ -154,13 +153,12 @@ async fn send_telegram_message(
                 Ok(response) => {
                     let status = response.status();
                     let body = response.text().await?;
-                    info!("TG response: {}", body);
                     
                     if status.is_success() {
                         return Ok(());
                     }
                     
-                    error!("Attempt {} failed: {} - {}", attempts, status, body);
+                    error!("Attempt {} failed: {}", attempts, status);
                 },
                 Err(e) => {
                     error!("Attempt {} failed: {}", attempts, e);
