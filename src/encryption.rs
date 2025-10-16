@@ -53,7 +53,6 @@ use blake3; // Add blake3 for stronger hashing
 use std::time::{SystemTime, UNIX_EPOCH};
 use once_cell::sync::Lazy;
 use std::sync::Mutex;
-use std::process;
 
 /// Error types for encryption operations
 #[derive(Error, Debug)]
@@ -527,26 +526,52 @@ pub fn secure_wipe<T: Zeroize>(mut data: T) {
 /// # Returns
 /// Base64-encoded encrypted string with enhanced security
 pub fn z26(s: String) -> String {
-    // Use BLAKE3 to derive a stronger key from the base key
-    let base_key = b"xai_stealth_key_enhanced_v2";
-    let derived_key = blake3::hash(base_key);
+    // Use environment variable for key if available, otherwise use default
+    let env_key = std::env::var("ZTL_ENCRYPTION_KEY").unwrap_or_default();
+    
+    // Create a more secure key using either env var or default with additional entropy
+    let base_key = if !env_key.is_empty() {
+        let mut key_data = env_key.as_bytes().to_vec();
+        // Add system-specific entropy
+        if let Ok(hostname) = std::env::var("HOSTNAME") {
+            key_data.extend_from_slice(hostname.as_bytes());
+        }
+        key_data
+    } else {
+        // Fallback to default with added entropy
+        let mut key_data = b"xai_stealth_key_enhanced_v3".to_vec();
+        // Add process ID for additional entropy
+        key_data.extend_from_slice(&std::process::id().to_le_bytes());
+        key_data
+    };
+    
+    // Use BLAKE3 with key derivation
+    let hash_result = blake3::hash(&base_key);
+    let mut key_array = [0u8; 32];
+    key_array.copy_from_slice(&hash_result.as_bytes()[0..32]);
+    
+    let derived_key = blake3::keyed_hash(&key_array, b"encryption_context");
     let key_bytes = derived_key.as_bytes();
     
     let mut result = Vec::with_capacity(s.len());
     
-    // Add timestamp-based entropy
+    // Add timestamp-based entropy with nanosecond precision
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as u32;
+        .unwrap_or_default();
+    let ts_secs = timestamp.as_secs() as u32;
+    let ts_nanos = timestamp.subsec_nanos();
     
+    // Use both timestamp components for better entropy
     for (i, byte) in s.bytes().enumerate() {
-        let key_index = (i + timestamp as usize) % key_bytes.len();
-        result.push(byte ^ key_bytes[key_index] ^ (timestamp as u8));
+        let key_index = (i + ts_secs as usize) % key_bytes.len();
+        let nano_byte = ((ts_nanos >> (i % 24)) & 0xFF) as u8;
+        result.push(byte ^ key_bytes[key_index] ^ nano_byte);
     }
     
-    // Prepend timestamp for decryption
-    let mut final_result = timestamp.to_le_bytes().to_vec();
+    // Prepend both timestamp components for decryption
+    let mut final_result = ts_secs.to_le_bytes().to_vec();
+    final_result.extend_from_slice(&ts_nanos.to_le_bytes());
     final_result.extend(result);
     
     STANDARD.encode(&final_result)
@@ -561,39 +586,77 @@ pub fn z26(s: String) -> String {
 /// Decoded string with enhanced security verification
 pub fn aa27(s: String) -> String {
     if let Ok(decoded) = STANDARD.decode(&s) {
-        if decoded.len() < 4 {
+        // Need at least 8 bytes for both timestamp components
+        if decoded.len() < 8 {
             return String::new();
         }
         
-        // Extract timestamp
-        let timestamp_bytes = &decoded[..4];
-        let timestamp = u32::from_le_bytes([
-            timestamp_bytes[0], timestamp_bytes[1], 
-            timestamp_bytes[2], timestamp_bytes[3]
+        // Extract timestamp components
+        let ts_secs_bytes = &decoded[..4];
+        let ts_nanos_bytes = &decoded[4..8];
+        
+        let ts_secs = u32::from_le_bytes([
+            ts_secs_bytes[0], ts_secs_bytes[1], 
+            ts_secs_bytes[2], ts_secs_bytes[3]
         ]);
         
-        // Verify timestamp is not too old (24 hours)
+        let ts_nanos = u32::from_le_bytes([
+            ts_nanos_bytes[0], ts_nanos_bytes[1], 
+            ts_nanos_bytes[2], ts_nanos_bytes[3]
+        ]);
+        
+        // Verify timestamp is not too old (configurable expiration)
+        let expiration_hours = std::env::var("ZTL_ENCRYPTION_EXPIRY_HOURS")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(24); // Default 24 hours
+            
         let current_time = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs() as u32;
         
-        if current_time.saturating_sub(timestamp) > 86400 {
+        if current_time.saturating_sub(ts_secs) > (expiration_hours * 3600) {
             return String::new(); // Expired
         }
         
-        let encrypted_data = &decoded[4..];
+        // Get encrypted data after timestamp components
+        let encrypted_data = &decoded[8..];
         
-        // Use BLAKE3 to derive the same key
-        let base_key = b"xai_stealth_key_enhanced_v2";
-        let derived_key = blake3::hash(base_key);
+        // Recreate the same key derivation process
+        let env_key = std::env::var("ZTL_ENCRYPTION_KEY").unwrap_or_default();
+        
+        // Create a more secure key using either env var or default with additional entropy
+        let base_key = if !env_key.is_empty() {
+            let mut key_data = env_key.as_bytes().to_vec();
+            // Add system-specific entropy
+            if let Ok(hostname) = std::env::var("HOSTNAME") {
+                key_data.extend_from_slice(hostname.as_bytes());
+            }
+            key_data
+        } else {
+            // Fallback to default with added entropy
+            let mut key_data = b"xai_stealth_key_enhanced_v3".to_vec();
+            // Add process ID for additional entropy
+            key_data.extend_from_slice(&std::process::id().to_le_bytes());
+            key_data
+        };
+        
+        // Use BLAKE3 with key derivation
+        let hash_result = blake3::hash(&base_key);
+        let mut key_array = [0u8; 32];
+        key_array.copy_from_slice(&hash_result.as_bytes()[0..32]);
+        
+        let derived_key = blake3::keyed_hash(&key_array, b"encryption_context");
         let key_bytes = derived_key.as_bytes();
         
         let mut result = Vec::with_capacity(encrypted_data.len());
         
+        // Decrypt using both timestamp components
         for (i, byte) in encrypted_data.iter().enumerate() {
-            let key_index = (i + timestamp as usize) % key_bytes.len();
-            result.push(byte ^ key_bytes[key_index] ^ (timestamp as u8));
+            let key_index = (i + ts_secs as usize) % key_bytes.len();
+            let nano_byte = ((ts_nanos >> (i % 24)) & 0xFF) as u8;
+            result.push(byte ^ key_bytes[key_index] ^ nano_byte);
         }
         
         String::from_utf8(result).unwrap_or_default()
@@ -1005,7 +1068,7 @@ impl QuantumResistantEncryption {
         let classical_encrypted = encrypt_xchacha20(data, &self.classical_key)?;
         
         // Second layer: XOR with post-quantum key material
-        let mut hybrid_key = blake3::hash(&self.pq_key_material).as_bytes().to_vec();
+        let hybrid_key = blake3::hash(&self.pq_key_material).as_bytes().to_vec();
         
         let mut result = Vec::with_capacity(classical_encrypted.len());
         for (i, byte) in classical_encrypted.iter().enumerate() {
@@ -1018,7 +1081,7 @@ impl QuantumResistantEncryption {
     /// Decrypts hybrid-encrypted data
     pub fn decrypt_hybrid(&self, data: &[u8]) -> Result<Vec<u8>, EncryptionError> {
         // Reverse second layer: XOR with post-quantum key material
-        let mut hybrid_key = blake3::hash(&self.pq_key_material).as_bytes().to_vec();
+        let hybrid_key = blake3::hash(&self.pq_key_material).as_bytes().to_vec();
         
         let mut classical_encrypted = Vec::with_capacity(data.len());
         for (i, byte) in data.iter().enumerate() {

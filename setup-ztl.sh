@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # ZTL Cross-Platform Setup Script
-# Detects OS, sets permissions, handles quarantine, and installs autostart
+# Detects OS, sets permissions, and handles quarantine
 # Supports: Linux and macOS
 
 # Colors for output
@@ -135,32 +135,6 @@ test_binary() {
     fi
 }
 
-# ------------------------------
-# Install Autostart
-# ------------------------------
-install_autostart() {
-    info "Installing ZTL autostart configuration..."
-    
-    # Run ZTL with --install-autostart flag
-    if "$ZTL_BINARY" --install-autostart; then
-        success "Autostart installation completed successfully"
-        
-        case "$OS" in
-            "linux")
-                success "ZTL will now start automatically on login (XDG autostart)"
-                info "Systemd user service may also be configured if available"
-                ;;
-            "macos")
-                success "ZTL LaunchAgent installed and started"
-                info "ZTL will now start automatically on login"
-                ;;
-        esac
-    else
-        error "Autostart installation failed"
-        error "Please check the error messages above"
-        exit 1
-    fi
-}
 
 # ------------------------------
 # Display System Information
@@ -212,9 +186,6 @@ main() {
     test_binary
     echo
     
-    # Step 7: Install autostart
-    install_autostart
-    echo
     
     # Final success message
     echo "============================================"
@@ -222,21 +193,9 @@ main() {
     echo "============================================"
     echo
     
-    case "$OS" in
-        "linux")
-            info "Next steps:"
-            echo "  • ZTL will start automatically on your next login"
-            echo "  • You can also start it manually: $ZTL_BINARY"
-            echo "  • Check logs with: journalctl --user -u ztl.service -f"
-            ;;
-        "macos")
-            info "Next steps:"
-            echo "  • ZTL LaunchAgent is now running in the background"
-            echo "  • It will start automatically on login"
-            echo "  • Check logs: tail -f ~/Library/Logs/ztl.log"
-            echo "  • Control with: launchctl list | grep ztl"
-            ;;
-    esac
+    info "Next steps:"
+    echo "  • Start ZTL manually: $ZTL_BINARY"
+    echo "  • The application will run for 1 hour then auto-shutdown"
     
     echo
     info "ZTL should now be accessible via ngrok tunnel"

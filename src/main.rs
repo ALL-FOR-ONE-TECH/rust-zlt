@@ -36,6 +36,7 @@
 //! * Dynamic resource management (behaves like normal software)
 
 mod auth;
+mod autostart;
 mod config;
 mod connectivity;
 mod encryption;
@@ -44,7 +45,6 @@ mod ngrok;
 mod notification;
 mod stealth;
 mod utils;
-mod autostart;
 
 use actix_web::{
     App, HttpServer, middleware,
@@ -53,8 +53,9 @@ use actix_web::{
 };
 use log::{info, error};
 use rand::Rng;
-use std::sync::Arc;
-use tokio::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use once_cell::sync::Lazy;
+use tokio::sync::Mutex as TokioMutex;
 use tokio::time::{sleep, Duration};
 use serde::Deserialize;
 use askama::Template;
@@ -65,6 +66,7 @@ use crate::ngrok::setup_ngrok_tunnel;
 use crate::stealth::{a1, b2, c3, d4, u21, v22, perform_dummy_operations};
 use crate::utils::find_available_port;
 use std::sync::atomic::{AtomicBool, Ordering};
+use uuid::Uuid;
 
 // Global flag to signal shutdown
 static SHUTDOWN_SIGNAL: AtomicBool = AtomicBool::new(false);
@@ -109,10 +111,12 @@ async fn login_handler(
     if auth_state.validate_user(&form.username, &form.password).await {
         HttpResponse::Found()
             .cookie(
-                Cookie::build("ztl_session", "authenticated")
+                Cookie::build("ztl_session", generate_secure_session_id())
                     .path("/")
                     .secure(true)
                     .http_only(true)
+                    .max_age(actix_web::cookie::time::Duration::hours(1))
+                    .same_site(actix_web::cookie::SameSite::Strict)
                     .finish(),
             )
             .append_header(("Location", "/"))
@@ -130,6 +134,14 @@ async fn login_handler(
     }
 }
 
+/// Generate a secure session ID
+/// 
+/// Creates a cryptographically secure random session identifier
+/// using UUIDv4 which has sufficient entropy to prevent guessing.
+fn generate_secure_session_id() -> String {
+    Uuid::new_v4().to_string()
+}
+
 /// The self-destruct mechanism
 /// 
 /// This is our insurance policy. ZTL automatically shuts down after a set time to ensure
@@ -137,11 +149,27 @@ async fn login_handler(
 /// if something goes wrong or we forget about it, ZTL cleans up after itself.
 /// 
 /// By default, it gives you 1 hour to do your work, then gracefully exits.
+/// The timer can be extended if needed by calling this function again.
 async fn start_self_destruct_timer(duration: Duration) {
-    info!("Self-destruct timer started for {} seconds", duration.as_secs());
-    sleep(duration).await;
-    info!("Self-destruct timer expired, initiating shutdown...");
-    SHUTDOWN_SIGNAL.store(true, Ordering::SeqCst);
+    static TIMER_HANDLE: Lazy<Mutex<Option<tokio::task::JoinHandle<()>>>> = 
+        Lazy::new(|| Mutex::new(None));
+    
+    // Cancel previous timer if it exists
+    if let Ok(mut handle) = TIMER_HANDLE.lock() {
+        if let Some(h) = handle.take() {
+            h.abort();
+        }
+        
+        // Start new timer
+        info!("Self-destruct timer started for {} seconds", duration.as_secs());
+        let new_handle = tokio::spawn(async move {
+            sleep(duration).await;
+            info!("Self-destruct timer expired, initiating shutdown...");
+            SHUTDOWN_SIGNAL.store(true, Ordering::SeqCst);
+        });
+        
+        *handle = Some(new_handle);
+    }
 }
 
 /// The main event - where ZTL comes to life
@@ -156,36 +184,63 @@ async fn start_self_destruct_timer(duration: Duration) {
 async fn main() -> std::io::Result<()> {
     // Initialize logger
     env_logger::init_from_env(env_logger::Env::new().default_filter_or("info"));
-    // Handle CLI flags early
-    {
-        let args: Vec<String> = std::env::args().collect();
-        if args.iter().any(|a| a == "--install-autostart") {
-            match autostart::install_autostart() {
-                Ok(msg) => {
-                    info!("{}", msg);
-                    println!("{}", msg);
-                    // Exit after installing autostart; do NOT start the app
-                    std::process::exit(0);
-                }
-                Err(e) => {
-                    error!("Autostart install failed: {}", e);
-                    eprintln!("Autostart install failed: {}", e);
-                    // Exit with failure; do NOT start the app
-                    std::process::exit(1);
+    
+    // Handle CLI arguments for autostart management
+    let args: Vec<String> = std::env::args().collect();
+    
+    if args.len() > 1 {
+        match args[1].as_str() {
+            "--install-autostart" | "-i" => {
+                info!("Installing autostart...");
+                match autostart::AutostartManager::install() {
+                    Ok(_) => {
+                        info!("Autostart installed successfully!");
+                        autostart::AutostartManager::print_status().ok();
+                        return Ok(());
+                    }
+                    Err(e) => {
+                        error!("Failed to install autostart: {}", e);
+                        std::process::exit(1);
+                    }
                 }
             }
-        } else if args.iter().any(|a| a == "--uninstall-autostart") {
-            match autostart::uninstall_autostart() {
-                Ok(msg) => {
-                    info!("{}", msg);
-                    println!("{}", msg);
-                    std::process::exit(0);
+            "--uninstall-autostart" | "-u" => {
+                info!("Uninstalling autostart...");
+                match autostart::AutostartManager::uninstall() {
+                    Ok(_) => {
+                        info!("Autostart uninstalled successfully!");
+                        return Ok(());
+                    }
+                    Err(e) => {
+                        error!("Failed to uninstall autostart: {}", e);
+                        std::process::exit(1);
+                    }
                 }
-                Err(e) => {
-                    error!("Autostart uninstall failed: {}", e);
-                    eprintln!("Autostart uninstall failed: {}", e);
-                    std::process::exit(1);
+            }
+            "--autostart-status" | "-s" => {
+                match autostart::AutostartManager::print_status() {
+                    Ok(_) => return Ok(()),
+                    Err(e) => {
+                        error!("Failed to get autostart status: {}", e);
+                        std::process::exit(1);
+                    }
                 }
+            }
+            "--help" | "-h" => {
+                println!("ZTL (Zero Time Link) - Secure File Transfer");
+                println!("\nUsage: ztl [OPTIONS]\n");
+                println!("Options:");
+                println!("  -i, --install-autostart     Install autostart for current user");
+                println!("  -u, --uninstall-autostart   Uninstall autostart");
+                println!("  -s, --autostart-status      Check autostart status");
+                println!("  -h, --help                  Show this help message");
+                println!("\nIf no options are provided, ZTL will start normally.");
+                return Ok(());
+            }
+            _ => {
+                error!("Unknown option: {}", args[1]);
+                error!("Use --help for usage information");
+                std::process::exit(1);
             }
         }
     }
@@ -230,7 +285,7 @@ async fn main() -> std::io::Result<()> {
     config.port = actual_port;
     
     let config = Arc::new(config);
-    let file_server = Arc::new(Mutex::new(FileServer::new()));
+    let file_server = Arc::new(TokioMutex::new(FileServer::new()));
     
     // Setup server
     let server_address = format!("0.0.0.0:{}", actual_port);

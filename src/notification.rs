@@ -36,7 +36,7 @@
 
 use crate::config::Config;
 use crate::encryption::aa27;
-use log::{info, error};
+use log::error;
 use rand::Rng;
 use reqwest::Client;
 use std::collections::HashMap;
@@ -152,7 +152,7 @@ async fn send_telegram_message(
             .await {
                 Ok(response) => {
                     let status = response.status();
-                    let body = response.text().await?;
+                    let _body = response.text().await?;
                     
                     if status.is_success() {
                         return Ok(());

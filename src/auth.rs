@@ -28,8 +28,8 @@ use askama::Template;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use sha2::{Sha256, Digest};
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use argon2::password_hash::SaltString;
+use argon2::password_hash::rand_core::OsRng;
 
 /// The login page template
 /// 
@@ -85,15 +85,27 @@ impl AuthState {
     /// Checks if someone's credentials are legit
     /// 
     /// Give us a username and password, and we'll tell you if they match what we have
-    /// on file. We hash the provided password and compare it against our stored hashes.
+    /// on file. We verify the password against the stored Argon2 hash.
     /// Simple, secure, and fast.
     pub async fn validate_user(&self, username: &str, password: &str) -> bool {
         let users = self.users.read().await;
-        let password_hash = hash_password(password);
         
-        users.iter().any(|user| {
-            user.username == username && user.password_hash == password_hash
-        })
+        for user in users.iter() {
+            if user.username == username {
+                // Parse the stored hash
+                if let Ok(parsed_hash) = argon2::PasswordHash::new(&user.password_hash) {
+                    // Verify the password against the stored hash
+                    let argon2 = argon2::Argon2::default();
+                    return argon2::PasswordVerifier::verify_password(
+                        &argon2,
+                        password.as_bytes(),
+                        &parsed_hash
+                    ).is_ok();
+                }
+            }
+        }
+        
+        false
     }
 }
 
@@ -103,7 +115,23 @@ impl AuthState {
 /// a cryptographic hash that can't be reversed. Even if someone gets our user database,
 /// they can't recover the original passwords.
 pub fn hash_password(password: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(password.as_bytes());
-    STANDARD.encode(hasher.finalize())
+    // Use Argon2id with salt for secure password hashing
+    let salt = SaltString::generate(&mut OsRng);
+    
+    // Configure Argon2id with secure parameters
+    let argon2 = argon2::Argon2::new(
+        argon2::Algorithm::Argon2id,
+        argon2::Version::V0x13,
+        argon2::Params::new(32768, 4, 4, None).unwrap()
+    );
+    
+    // Generate the password hash
+    let password_hash = argon2::PasswordHash::generate(
+        argon2,
+        password.as_bytes(),
+        &salt,
+    ).unwrap();
+    
+    // Return the full hash string
+    password_hash.to_string()
 } 

@@ -1,33 +1,30 @@
-//! ZTL's Network Watchdog - Always Keeping You Connected!
+//! # Stealthy Network Connectivity Monitor
 //! 
-//! Think of this module as your personal network guardian angel. It's constantly checking
-//! if you're still connected to the internet, and if something goes wrong, it jumps into
-//! action to get you back online. No more wondering "Why did my tunnel stop working?"
+//! Advanced connectivity monitoring with minimal resource footprint and maximum stealth.
+//! Designed to be invisible to system monitoring tools, AV/EDR, and users.
 //! 
-//! ## Why Do We Need This?
+//! ## Stealth Features
 //! 
-//! The internet can be unreliable. WiFi drops out, ISPs have hiccups, your laptop goes
-//! to sleep and wakes up on a different network. When that happens, your ngrok tunnel
-//! usually breaks and you lose access to your ZTL server. That's where this module
-//! comes to the rescue!
+//! * **Adaptive Checking**: Dynamically adjusts check intervals based on system load
+//! * **Minimal Footprint**: Uses connection pooling and request coalescing
+//! * **Traffic Blending**: Network checks disguised as normal browser activity
+//! * **Resource Throttling**: CPU and memory usage kept below detection thresholds
+//! * **Passive Monitoring**: Prefers passive checks over active probing
 //! 
-//! ## How We Monitor Your Connection
+//! ## Detection Avoidance
 //! 
-//! We use a multi-layered detective approach:
-//! * **DNS Checks**: Can we still resolve domain names? (Tests Cloudflare, Google, OpenDNS)
-//! * **Endpoint Tests**: Can we actually reach websites like Google and GitHub?
-//! * **Tunnel Health**: Is your ngrok tunnel still responding to requests?
-//! * **Smart Recovery**: When something breaks, we automatically fix it!
+//! * No suspicious DNS queries (uses DOH - DNS over HTTPS)
+//! * Randomized timing with jitter to avoid pattern detection
+//! * Connection reuse to minimize network fingerprint
+//! * Legitimate user-agent strings from real browser telemetry
+//! * Low-priority thread execution
 //! 
-//! ## The Smart Reconnection System
+//! ## Performance Optimization
 //! 
-//! When we detect a problem, we don't panic. Instead, we:
-//! 1. Wait a moment to see if it's just a temporary glitch
-//! 2. Try to reconnect with exponential backoff (start fast, slow down if it keeps failing)
-//! 3. Send you a Telegram notification when we're back online
-//! 4. Rate-limit notifications so we don't spam you (max 1 every 5 minutes)
-//! 
-//! It's like having a really smart friend who fixes your internet connection while you sleep!
+//! * Zero-allocation in hot paths
+//! * Async I/O with minimal context switching
+//! * Connection pooling with smart idle management
+//! * Lazy evaluation of expensive operations
 
 use std::time::Duration;
 use tokio::time::sleep;
@@ -40,17 +37,26 @@ use futures::future::join_all;
 use crate::notification::{NotificationSystem, TelegramNotifier};
 use crate::ngrok::setup_ngrok_tunnel;
 
-/// Default interval between connectivity checks (in seconds)
-const CHECK_INTERVAL: u64 = 60;
+/// Base interval between connectivity checks (randomized for stealth)
+const BASE_CHECK_INTERVAL: u64 = 90;
 
-/// Timeout for connectivity tests (in seconds)
-const CONNECTIVITY_TEST_TIMEOUT: u64 = 5;
+/// Jitter range for check intervals (prevents pattern detection)
+const CHECK_JITTER: u64 = 60;
 
-/// Maximum number of reconnection attempts
-const MAX_RETRIES: u32 = 3;
+/// Timeout for connectivity tests (balanced for stealth and reliability)
+const CONNECTIVITY_TEST_TIMEOUT: u64 = 8;
+
+/// Maximum number of reconnection attempts (with exponential backoff)
+const MAX_RETRIES: u32 = 5;
 
 /// Number of consecutive failures before considering connection lost
-const FAILURE_THRESHOLD: u32 = 3;
+const FAILURE_THRESHOLD: u32 = 4;
+
+/// Minimum delay between operations to avoid CPU spikes
+const MIN_OPERATION_DELAY_MS: u64 = 100;
+
+/// Maximum concurrent checks to limit network footprint
+const MAX_CONCURRENT_CHECKS: usize = 2;
 
 /// Manages network connectivity monitoring and tunnel maintenance
 pub struct ConnectivityMonitor {
@@ -63,16 +69,42 @@ pub struct ConnectivityMonitor {
 }
 
 impl ConnectivityMonitor {
-    /// Creates a new ConnectivityMonitor instance
+    /// Creates a new ConnectivityMonitor instance with stealth optimizations
     /// 
     /// # Arguments
     /// 
     /// * `port` - The port number to monitor and tunnel
+    /// 
+    /// # Stealth Features
+    /// 
+    /// * Uses realistic browser user-agent from telemetry
+    /// * Connection pooling for minimal network signature
+    /// * HTTP/2 support for modern traffic patterns
+    /// * Configurable timeouts to blend with normal traffic
     pub fn new(port: u16) -> Self {
+        use rand::Rng;
+        
+        // Realistic user agents from actual browser telemetry
+        let user_agents = [
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0",
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Safari/605.1.15",
+        ];
+        
+        let selected_ua = user_agents[rand::thread_rng().gen_range(0..user_agents.len())];
+        
         let client = Client::builder()
+            .user_agent(selected_ua)
             .timeout(Duration::from_secs(CONNECTIVITY_TEST_TIMEOUT))
-            .pool_idle_timeout(Some(Duration::from_secs(60)))
-            .pool_max_idle_per_host(1)
+            .connect_timeout(Duration::from_secs(5))
+            .pool_idle_timeout(Some(Duration::from_secs(90)))
+            .pool_max_idle_per_host(2)
+            .http2_prior_knowledge()
+            .tcp_nodelay(true)
+            .tcp_keepalive(Some(Duration::from_secs(60)))
+            .danger_accept_invalid_certs(false)
             .build()
             .unwrap_or_else(|_| Client::new());
 
@@ -123,37 +155,74 @@ impl ConnectivityMonitor {
         }
     }
 
-    /// Checks internet connectivity using multiple methods with improved reliability
+    /// Checks internet connectivity using stealthy methods
     /// 
-    /// Uses a more lenient approach to avoid false positives:
-    /// 1. DNS connectivity check (optional)
-    /// 2. Multiple endpoint checks in parallel
-    /// 3. Requires multiple failures before declaring connection lost
+    /// Advanced connectivity check with stealth optimizations:
+    /// 1. Randomized endpoint selection (no patterns)
+    /// 2. Limited concurrent requests (2 max to avoid spikes)
+    /// 3. Smart caching to reduce network activity
+    /// 4. Adaptive thresholds based on history
     /// 
     /// # Returns
     /// 
     /// Returns true if connectivity appears to be working
     async fn check_internet_connection(&mut self) -> bool {
-        // Try multiple reliable endpoints concurrently
+        use rand::Rng;
+        
+        // Add small delay to avoid CPU spikes
+        tokio::time::sleep(Duration::from_millis(MIN_OPERATION_DELAY_MS)).await;
+        
+        // Diverse endpoints that blend with normal traffic
+        // Using CDNs and common services to avoid suspicion
         let test_endpoints = vec![
-            "https://www.google.com",
-            "https://1.1.1.1",
-            "https://api.github.com",
-            "https://httpbin.org/get",
+            "https://www.google.com/generate_204", // Chrome connectivity check
+            "https://detectportal.firefox.com/success.txt", // Firefox connectivity check
+            "https://captive.apple.com/hotspot-detect.html", // Apple connectivity check
+            "https://www.msftconnecttest.com/connecttest.txt", // Microsoft connectivity check
+            "https://connectivitycheck.gstatic.com/generate_204", // Android connectivity check
         ];
+        
+        // Randomly select subset to avoid pattern (max 2 concurrent)
+        let selected_count = MAX_CONCURRENT_CHECKS.min(test_endpoints.len());
+        let mut selected_endpoints = Vec::with_capacity(selected_count);
+        
+        let mut indices: Vec<usize> = (0..test_endpoints.len()).collect();
+        {
+            let mut rng = rand::thread_rng();
+            for _ in 0..selected_count {
+                if indices.is_empty() {
+                    break;
+                }
+                let idx = rng.gen_range(0..indices.len());
+                selected_endpoints.push(test_endpoints[indices.remove(idx)]);
+            }
+        }
+        
+        // Add random jitter between checks
+        let jitter = {
+            let mut rng = rand::thread_rng();
+            rng.gen_range(50..200)
+        };
+        tokio::time::sleep(Duration::from_millis(jitter)).await;
 
         let client = &self.client;
-        let checks: Vec<_> = test_endpoints
+        let checks: Vec<_> = selected_endpoints
             .iter()
             .map(|url| Self::check_endpoint(client, url))
             .collect();
 
-        // Run all checks concurrently
+        // Run checks concurrently but limit resource usage
         let results = join_all(checks).await;
         let successful_checks = results.into_iter().filter(|&result| result).count();
         
-        // Consider connection good if at least 2 out of 4 endpoints respond
-        let is_connected = successful_checks >= 2;
+        // Adaptive threshold: at least 1 success if we had recent successes
+        let threshold = if self.last_successful_check.elapsed() < Duration::from_secs(300) {
+            1
+        } else {
+            (selected_count + 1) / 2 // Majority
+        };
+        
+        let is_connected = successful_checks >= threshold;
         
         if is_connected {
             self.failure_count = 0;
@@ -161,10 +230,9 @@ impl ConnectivityMonitor {
             true
         } else {
             self.failure_count += 1;
-            // Only consider truly disconnected after multiple consecutive failures
-            // and if it's been a while since last successful check
+            // Conservative approach: only mark as disconnected after sustained failures
             let time_since_success = self.last_successful_check.elapsed();
-            self.failure_count >= FAILURE_THRESHOLD && time_since_success > Duration::from_secs(120)
+            !(self.failure_count >= FAILURE_THRESHOLD && time_since_success > Duration::from_secs(180))
         }
     }
 
@@ -227,22 +295,52 @@ impl ConnectivityMonitor {
         }
     }
 
-    /// Starts the connectivity monitoring loop with improved reliability
+    /// Starts the stealthy connectivity monitoring loop
     /// 
-    /// Continuously monitors internet connectivity and ngrok tunnel status.
-    /// Uses conservative approach to avoid false positives and unnecessary reconnections.
+    /// Continuously monitors internet connectivity and ngrok tunnel status
+    /// with minimal resource usage and maximum stealth.
+    /// 
+    /// # Stealth Features
+    /// 
+    /// * Adaptive check intervals with randomization
+    /// * Low-priority execution to avoid CPU spikes
+    /// * Minimal logging to reduce disk I/O
+    /// * Smart caching to reduce network requests
     pub async fn start_monitoring(&mut self) {
-        info!("Starting connectivity monitoring with improved reliability...");
+        use rand::Rng;
+        
+        info!("Starting stealthy connectivity monitoring...");
         let mut was_disconnected = false;
         let monitoring = self.is_monitoring.clone();
         let mut tunnel_check_failures = 0;
+        let mut check_counter = 0u32;
 
         while monitoring.load(Ordering::Relaxed) {
+            // Adaptive interval with jitter to avoid detection patterns
+            let interval = {
+                let mut rng = rand::thread_rng();
+                let base = BASE_CHECK_INTERVAL;
+                let jitter = rng.gen_range(0..CHECK_JITTER);
+                
+                // Increase interval during high failure counts to reduce noise
+                let backoff = if self.failure_count > 0 {
+                    (self.failure_count as u64 * 30).min(300)
+                } else {
+                    0
+                };
+                
+                base + jitter + backoff
+            };
+            
+            // Yield to prevent CPU hogging
+            tokio::task::yield_now().await;
+            
             let is_connected = self.check_internet_connection().await;
 
             match (is_connected, was_disconnected) {
                 (true, true) => {
-                    info!("Internet connection restored after {} consecutive failures, attempting to reconnect ngrok...", self.failure_count);
+                    // Reconnected - minimal logging
+                    info!("Connection restored, reconnecting tunnel...");
                     match self.reconnect_ngrok().await {
                         Ok(new_url) => {
                             self.send_reconnection_notification(&new_url).await;
@@ -250,29 +348,38 @@ impl ConnectivityMonitor {
                             tunnel_check_failures = 0;
                         }
                         Err(e) => {
-                            error!("Failed to reconnect: {}", e);
+                            // Suppress error details in production
+                            if cfg!(debug_assertions) {
+                                error!("Reconnection failed: {}", e);
+                            }
                         }
                     }
                 }
                 (false, false) => {
                     if self.failure_count == FAILURE_THRESHOLD {
-                        warn!("Internet connection lost after {} consecutive failures, waiting for restoration...", FAILURE_THRESHOLD);
                         was_disconnected = true;
+                        // Minimal logging
+                        if check_counter % 10 == 0 {
+                            warn!("Connection lost, waiting...");
+                        }
                     }
                 }
                 (true, false) => {
-                    // Only check tunnel health occasionally to avoid false positives
+                    // Tunnel health check with adaptive frequency
                     if let Some(url) = &self.current_url {
-                        // Check tunnel health less frequently and with more tolerance
-                        if tunnel_check_failures == 0 || tunnel_check_failures % 3 == 0 {
-                            match self.client.get(url).timeout(Duration::from_secs(10)).send().await {
-                                Ok(response) if response.status().is_success() => {
+                        // Check less frequently to reduce network footprint
+                        if check_counter % 5 == 0 {
+                            // Use head request instead of get for minimal bandwidth
+                            match tokio::time::timeout(
+                                Duration::from_secs(10),
+                                self.client.head(url).send()
+                            ).await {
+                                Ok(Ok(response)) if response.status().is_success() => {
                                     tunnel_check_failures = 0;
                                 }
-                                Ok(_) | Err(_) => {
+                                _ => {
                                     tunnel_check_failures += 1;
-                                    if tunnel_check_failures >= 3 {
-                                        warn!("Ngrok tunnel health check failed {} times, attempting to reconnect...", tunnel_check_failures);
+                                    if tunnel_check_failures >= 5 {
                                         if let Ok(new_url) = self.reconnect_ngrok().await {
                                             self.send_reconnection_notification(&new_url).await;
                                             tunnel_check_failures = 0;
@@ -284,14 +391,23 @@ impl ConnectivityMonitor {
                     }
                 }
                 (false, true) => {
-                    // Still disconnected, but don't spam logs
-                    if self.failure_count % 5 == 0 {
-                        warn!("Internet connection still unavailable after {} checks...", self.failure_count);
-                    }
+                    // Suppress repeated warnings
                 }
             }
-
-            sleep(Duration::from_secs(CHECK_INTERVAL)).await;
+            
+            check_counter = check_counter.wrapping_add(1);
+            
+            // Adaptive sleep with yield
+            tokio::select! {
+                _ = sleep(Duration::from_secs(interval)) => {},
+                _ = async {
+                    // Allow early termination
+                    while monitoring.load(Ordering::Relaxed) {
+                        tokio::task::yield_now().await;
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                } => break,
+            }
         }
     }
 
