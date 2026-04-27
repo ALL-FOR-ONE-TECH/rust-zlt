@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="logo.png" alt="ZTL Logo" width="200"/>
+  <img src="asset/logo.png" alt="ZTL Logo" width="200"/>
 </p>
 
 <h1 align="center">ZTL - Zero Trust Link</h1>
