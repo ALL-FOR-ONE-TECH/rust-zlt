@@ -39,6 +39,7 @@
 //! * Dynamic resource management (behaves like normal software)
 
 // Module declarations - organized by functionality
+// === Original modules (preserved) ===
 mod core;
 mod security;
 mod stealth;
@@ -50,6 +51,20 @@ mod integrations;
 mod utils;
 mod native;  // Native C/C++ FFI for advanced stealth
 mod agent;   // C2 Agent Core: sessions, tasks, comms, .NET, BOF, generator
+
+// === Restructured modules (new clean layout) ===
+mod bot;            // Telegram bot + notifications (was integrations/)
+mod config;         // Configuration vault (was core/)
+mod engine;         // Execution engines: .NET CLR, BOF, polymorphic generator (was agent/)
+mod c2;             // C2 transport, task dispatch, sessions (was agent/)
+mod evasion;        // AMSI, ETW, sleep obfuscation, camouflage (was stealth/)
+mod detection;      // EDR/sandbox/VM detection (was stealth/)
+mod injection;      // Process injection, pool party, PPID spoof (was stealth/)
+mod cleanup;        // Self-deletion techniques (was stealth/)
+mod crypto;         // Encryption, obfuscation (was security/)
+mod auth;           // Authentication (was security/)
+mod syscall_engine; // Direct + indirect syscalls, unified (was stealth/ + native/)
+
 
 use actix_web::{
     App, HttpServer, middleware,
