@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! # Advanced AV Evasion Module
 //! 
 //! This module implements sophisticated antivirus evasion techniques to prevent

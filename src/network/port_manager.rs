@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! # Dynamic Port Manager
 //! 
 //! Provides resilient port management with automatic failover when ports are blocked or killed.

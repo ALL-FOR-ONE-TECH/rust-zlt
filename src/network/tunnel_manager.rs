@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! # Multi-Provider Tunnel Manager
 //! 
 //! Provides resilient tunneling with automatic failover across multiple providers.

@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! # Advanced Code Obfuscation Module
 //! 
 //! This module implements sophisticated code obfuscation techniques to defeat

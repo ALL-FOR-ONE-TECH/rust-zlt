@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! Direct and Indirect Syscalls Module for ZTL
 //!
 //! This module provides direct syscall capabilities to bypass EDR hooks.
@@ -25,12 +26,9 @@
 
 #![cfg(target_os = "windows")]
 
-use std::ptr::null_mut;
 use log::{info, debug, error};
 
 // Re-export for external use
-pub use winapi::shared::ntdef::NTSTATUS;
-pub use winapi::shared::ntstatus::STATUS_SUCCESS;
 
 /// Syscall helper result
 pub type SyscallResult<T> = Result<T, SyscallError>;

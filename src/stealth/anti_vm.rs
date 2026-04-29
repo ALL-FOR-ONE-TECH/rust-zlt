@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! Anti-VM Detection Module for ZTL
 //!
 //! This module detects if ZTL is running in a virtual machine or sandbox.

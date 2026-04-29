@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! # Aggressive Persistence Module - Maximum Redundancy
 //! 
 //! This module implements multiple redundant persistence mechanisms designed

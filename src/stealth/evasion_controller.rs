@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! # Evasion Integration Module
 //! 
 //! This module integrates all evasion techniques into a cohesive system

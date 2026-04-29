@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! AMSI Bypass Module for ZTL
 //!
 //! This module provides techniques to bypass Windows Antimalware Scan Interface (AMSI).
@@ -24,7 +25,6 @@
 #![cfg(target_os = "windows")]
 
 use std::ffi::CString;
-use std::ptr::null_mut;
 use log::{info, warn, error, debug};
 
 #[cfg(target_os = "windows")]

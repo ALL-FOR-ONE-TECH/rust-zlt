@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! # Signature Evasion Module
 //! 
 //! This module implements advanced techniques to evade static signature detection

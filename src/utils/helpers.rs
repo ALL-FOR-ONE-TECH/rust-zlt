@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! ZTL's Swiss Army Knife - The Little Helpers That Make Everything Work!
 //! 
 //! This module is like that handy toolbox in your garage - small but indispensable. It contains

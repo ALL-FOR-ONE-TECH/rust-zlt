@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! # Behavioral Camouflage Module
 //! 
 //! This module implements advanced behavioral camouflage techniques specifically

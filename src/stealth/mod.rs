@@ -56,34 +56,34 @@ pub mod sleep_obfuscator;
 pub mod self_deletion;
 pub mod ppid_spoofer;
 
-// 
+// ═════════════════════════════════════════
 // PROCESS INJECTION
-// 
+// ═════════════════════════════════════════
 pub mod process_injector;
 pub mod pool_party;
+
+// ═════════════════════════════════════════
+// ADVANCED HARDENING 
+// ═════════════════════════════════════════
+pub mod header_stomper;  // PE header stomping — defeats YARA/PE-sieve memory scans
+pub mod watchdog;        // Self-healing agent watchdog — crash recovery + XOR rotation
 
 // 
 // RE-EXPORTS FOR CONVENIENCE
 // 
 
 // ETW Patching
-pub use etw_patcher::{patch_etw, is_etw_patched, EtwPatchStatus};
+pub use etw_patcher::EtwPatchStatus;
 
 // Sleep Obfuscation
-pub use sleep_obfuscator::{ekko_sleep, SleepObfuscator};
 
 // Self Deletion
 pub use self_deletion::{delete_self, DeletionMethod, DeletionResult};
 
 // Process Injection
-pub use process_injector::{ProcessInjector, InjectionMethod, InjectionResult};
-pub use pool_party::{PoolPartyInjector, PoolPartyVariant, PoolPartyResult};
 
 // Indirect Syscalls
-pub use indirect_syscall::{IndirectSyscallManager, SyscallInfo};
 
 // PPID Spoofing
-pub use ppid_spoofer::{PpidSpoofer, SpoofResult, spawn_under_explorer, spawn_stealth};
 
 // Sandbox Detection
-pub use sandbox_check::SandboxResult;

@@ -71,7 +71,11 @@ coverage/
 # Internal development skill docs
 .skill/
 
-# Security audit reports (sensitive)
-SECURITY_AUDIT_REPORT.md
-ADVANCED_RND_RESEARCH.md
+.cache_ggshield
+BYOVD_RND_PLAN.md
+c2_competitive_analysis.md
 implementation_plan.md
+SECURITY_AUDIT_REPORT.md
+skills-lock.json
+.agents/*
+.agents

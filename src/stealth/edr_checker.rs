@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! EDR/AV Checker Module for ZTL
 //!
 //! This module detects security products (EDR, AV, SIEM) running on the system.

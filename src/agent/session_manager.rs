@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! # Session Manager  The Agent Registry
 //! 
 //! Every agent that phones home gets tracked here. This is the central nervous system
@@ -33,10 +34,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use chrono::{DateTime, Utc, NaiveTime, Weekday, Datelike, Timelike};
+use chrono::{DateTime, Utc, NaiveTime, Datelike};
 use serde::{Serialize, Deserialize};
 use uuid::Uuid;
-use log::{info, warn, debug, error};
+use log::{info, warn, debug};
 
 // 
 // AGENT STATUS & METADATA

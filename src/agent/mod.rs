@@ -71,28 +71,13 @@ pub mod agent_generator;
 // 
 
 // Session Management
-pub use session_manager::{
-    SessionManager, AgentSession, AgentStatus, AgentMetadata,
-    WorkingHours, SessionGraph,
-};
 
 // Task Management
-pub use task_manager::{
-    TaskManager, Task, TaskType, TaskStatus, TaskResult,
-    TaskPriority,
-};
 
 // Communications
-pub use comms::{
-    CommsEngine, Transport, TransportType, MalleableProfile,
-    C2Message, C2MessageType, CheckinData,
-};
 
 // .NET Engine
-pub use dotnet_engine::{DotNetEngine, DotNetExecResult, DotNetExecConfig};
 
 // BOF Engine
-pub use bof_engine::{BofEngine, BofExecResult};
 
 // Agent Generator
-pub use agent_generator::{AgentGenerator, AgentConfig, GeneratedPayload, PayloadFormat};

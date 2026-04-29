@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! ZTL's Cryptographic Fortress - Where Your Data Gets Its Armor!
 //! 
 //! Welcome to the most secure part of ZTL! This module is like having a team of world-class

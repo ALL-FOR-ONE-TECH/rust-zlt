@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! Native C/C++ FFI Module for ZTL
 //!
 //! This module provides Rust bindings to native C/C++ code for advanced

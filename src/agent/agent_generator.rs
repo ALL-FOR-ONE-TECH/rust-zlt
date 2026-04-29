@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! # Agent Generator  Payload Factory
 //! 
 //! Generates deployable agent payloads in various formats with embedded
@@ -37,7 +38,7 @@
 //! 4. Randomized string table ordering
 //! 5. Unique XOR keys per generation
 
-use log::{info, warn, debug, error};
+use log::info;
 use serde::{Serialize, Deserialize};
 use rand::Rng;
 use chrono::{DateTime, Utc};
@@ -638,7 +639,7 @@ impl AgentGenerator {
         
         // Randomize variable names to avoid signature detection
         let var_names: Vec<String> = (0..5)
-            .map(|_| format!("${}", (0..8).map(|_| (rng.gen_range(b'a'..=b'z') as char)).collect::<String>()))
+            .map(|_| format!("${}", (0..8).map(|_| rng.gen_range(b'a'..=b'z') as char).collect::<String>()))
             .collect();
         
         let cradle = format!(

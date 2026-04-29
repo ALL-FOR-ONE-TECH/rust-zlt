@@ -16,6 +16,9 @@ fn main() {
             .file("src/native/c/direct_syscalls.c")
             .file("src/native/c/peb_resolver.c")
             .file("src/native/c/foliage_sleep.c")
+            .file("src/native/c/pe_header_stomper.c")
+            .file("src/native/c/bof_crash_guard.c")
+            .file("src/native/c/shellcode_stager.c")
             .include("src/native/c")
             .flag_if_supported("-std=c11")
             .flag_if_supported("/std:c11")
@@ -77,6 +80,9 @@ fn main() {
     println!("cargo:rerun-if-changed=src/native/c/peb_resolver.h");
     println!("cargo:rerun-if-changed=src/native/c/foliage_sleep.c");
     println!("cargo:rerun-if-changed=src/native/c/foliage_sleep.h");
+    println!("cargo:rerun-if-changed=src/native/c/pe_header_stomper.c");
+    println!("cargo:rerun-if-changed=src/native/c/bof_crash_guard.c");
+    println!("cargo:rerun-if-changed=src/native/c/shellcode_stager.c");
 }
 
 /// Generate random padding data that gets embedded in the binary.

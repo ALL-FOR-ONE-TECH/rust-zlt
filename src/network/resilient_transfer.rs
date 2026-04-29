@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! # Resilient File Transfer
 //! 
 //! Provides resume-capable chunked file transfers with exponential backoff retry logic.

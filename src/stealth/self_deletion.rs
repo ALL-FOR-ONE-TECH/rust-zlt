@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! Self-Deletion Module
 //! 
 //! This module provides techniques for a binary to delete itself after execution,
@@ -31,7 +32,7 @@ use std::ptr::null_mut;
 
 #[cfg(target_os = "windows")]
 use winapi::{
-    shared::minwindef::{FALSE, DWORD},
+    shared::minwindef::FALSE,
     um::{
         fileapi::{CreateFileA, SetFileInformationByHandle, OPEN_EXISTING},
         handleapi::CloseHandle,

@@ -22,7 +22,7 @@
 #![allow(non_camel_case_types)]
 #![allow(dead_code)]
 
-use log::{info, debug, error, warn};
+use log::{info, debug, warn};
 
 #[cfg(target_os = "windows")]
 use std::ptr::null_mut;
@@ -31,7 +31,7 @@ use std::ffi::CString;
 
 #[cfg(target_os = "windows")]
 use winapi::{
-    shared::minwindef::{DWORD, LPVOID, FALSE},
+    shared::minwindef::{LPVOID, FALSE},
     um::{
         errhandlingapi::GetLastError,
         handleapi::CloseHandle,
@@ -39,7 +39,6 @@ use winapi::{
         processthreadsapi::OpenProcess,
         winnt::{
             PROCESS_ALL_ACCESS, MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE,
-            HANDLE,
         },
     },
 };

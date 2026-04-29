@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! # .NET Execution Engine  The Hydra's Second Head
 //! 
 //! This is what makes ZTL unique in the C2 landscape: a Rust-based agent that hosts

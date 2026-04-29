@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! # Comms Engine  Multi-Transport Encrypted C2 Communications
 //! 
 //! This is the switchboard of ZTL's agent communications. When an agent checks in,
@@ -42,17 +43,16 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use serde::{Serialize, Deserialize};
-use log::{info, warn, debug, error};
+use log::{info, debug};
 use aes_gcm::{
-    aead::{Aead, KeyInit, OsRng},
+    aead::{Aead, KeyInit},
     Aes256Gcm, Nonce, Key,
 };
 use rand::Rng;
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use chrono::{DateTime, Utc};
 
-use crate::agent::session_manager::{AgentMetadata, AgentSession, Architecture, IntegrityLevel};
-use crate::agent::task_manager::{Task, TaskResult, TaskType};
+use crate::agent::session_manager::{AgentMetadata, Architecture, IntegrityLevel};
 
 // 
 // C2 MESSAGE PROTOCOL

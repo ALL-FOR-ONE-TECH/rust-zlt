@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! Process Injection Module
 //! 
 //! This module provides various process injection techniques for Windows.
@@ -15,7 +16,7 @@
 #![allow(non_snake_case)]
 #![allow(non_camel_case_types)]
 
-use log::{info, debug, error, warn};
+use log::{info, debug, warn};
 
 #[cfg(target_os = "windows")]
 use std::ffi::CString;
@@ -27,13 +28,13 @@ use std::mem::size_of;
 #[cfg(target_os = "windows")]
 use winapi::{
     shared::minwindef::{DWORD, LPVOID, FALSE},
-    shared::ntdef::{NULL, OBJECT_ATTRIBUTES, HANDLE},
+    shared::ntdef::{OBJECT_ATTRIBUTES, HANDLE},
     um::{
         errhandlingapi::GetLastError,
         handleapi::CloseHandle,
         libloaderapi::{GetModuleHandleA, GetProcAddress},
         memoryapi::{VirtualAllocEx, VirtualProtectEx, WriteProcessMemory},
-        processthreadsapi::{OpenProcess, CreateRemoteThread, GetCurrentProcessId},
+        processthreadsapi::{OpenProcess, CreateRemoteThread},
         synchapi::WaitForSingleObject,
         tlhelp32::{CreateToolhelp32Snapshot, Process32First, Process32Next, PROCESSENTRY32, TH32CS_SNAPPROCESS},
         winnt::{

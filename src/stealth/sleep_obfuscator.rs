@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! Sleep Obfuscation Module
 //!
 //! Originally implemented Ekko (timer-queue based).

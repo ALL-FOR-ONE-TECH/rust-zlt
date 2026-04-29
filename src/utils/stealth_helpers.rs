@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! # Stealth Operations - The Invisible Hand
 //! 
 //! Welcome to the heart of ZTL's stealth technology. This is where we become digital ninjas,

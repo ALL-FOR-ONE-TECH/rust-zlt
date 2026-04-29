@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! # Safe Persistence Module - Registry Run Only
 //! 
 //! This module provides ONLY Registry Run persistence to avoid

@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! Hidden Command Utility
 //!
 //! All process spawns on Windows MUST use these helpers to prevent

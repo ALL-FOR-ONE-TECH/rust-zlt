@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! # Sandbox & Analysis Environment Detection
 //! 
 //! Lightweight gate that determines whether stealth operations should proceed.
@@ -19,7 +20,7 @@
 use crate::utils::hidden_cmd::hidden_cmd;
 
 #[cfg(target_os = "windows")]
-use log::{info, warn, debug};
+use log::{warn, debug};
 
 /// Result of sandbox analysis
 #[derive(Debug, Clone)]

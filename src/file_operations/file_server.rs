@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! Welcome to ZTL's File Server - The Heart of File Operations!
 //! 
 //! This is where all the magic happens when it comes to files. Think of this module as your
@@ -270,7 +271,7 @@ fn get_windows_drives() -> Vec<DriveInfo> {
 // Get drive space (total and free)
 #[cfg(target_os = "windows")]
 fn get_drive_space(drive_path: &str) -> (u64, u64) {
-    use std::os::windows::fs::MetadataExt;
+    
     
     match fs::metadata(drive_path) {
         Ok(_) => {

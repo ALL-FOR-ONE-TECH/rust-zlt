@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! Indirect Syscalls Module
 //! 
 //! This module provides indirect syscall execution for Windows to bypass EDR hooks.
@@ -28,10 +29,7 @@ use std::collections::HashMap;
 use std::ffi::CString;
 
 #[cfg(target_os = "windows")]
-use winapi::{
-    shared::minwindef::DWORD,
-    um::libloaderapi::{GetModuleHandleA, GetProcAddress},
-};
+use winapi::um::libloaderapi::{GetModuleHandleA, GetProcAddress};
 
 /// Syscall function information
 #[derive(Debug, Clone)]

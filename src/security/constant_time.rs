@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! # Constant-Time Cryptographic Operations
 //! 
 //! This module provides constant-time comparison and selection functions to prevent

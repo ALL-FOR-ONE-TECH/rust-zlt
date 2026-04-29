@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! # Stealth Autostart - Defender-Safe Persistence
 //! 
 //! This module implements highly stealthy persistence designed to avoid

@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! # Windows Autostart - Clean Persistence
 //! 
 //! This module implements AV-friendly persistence mechanisms for Windows systems.

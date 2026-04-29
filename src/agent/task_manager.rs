@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! # Task Manager  The Job Dispatcher
 //! 
 //! When the operator types `/shell whoami` in Telegram, it doesn't instantly execute
@@ -38,13 +39,13 @@
 //! the queue. Tasks have priorities: Critical > High > Normal > Low.
 //! Critical tasks (like Exit or Uninstall) always execute first.
 
-use std::collections::{HashMap, VecDeque, BTreeMap};
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use chrono::{DateTime, Utc};
 use serde::{Serialize, Deserialize};
 use uuid::Uuid;
-use log::{info, warn, debug, error};
+use log::{info, warn, debug};
 
 // 
 // TASK TYPES  EVERYTHING AN AGENT CAN DO
