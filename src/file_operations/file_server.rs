@@ -273,20 +273,17 @@ fn get_windows_drives() -> Vec<DriveInfo> {
 fn get_drive_space(drive_path: &str) -> (u64, u64) {
     
     
-    match fs::metadata(drive_path) {
-        Ok(_) => {
-            // Try to get actual space using a file in the drive
-            if let Ok(entries) = fs::read_dir(drive_path) {
-                for entry in entries.flatten().take(1) {
-                    if let Ok(metadata) = entry.metadata() {
-                        // This is a simplified approach
-                        // Real implementation would use GetDiskFreeSpaceEx Windows API
-                        return (1_000_000_000_000, 500_000_000_000); // Placeholder
-                    }
+    if let Ok(_) = fs::metadata(drive_path) {
+        // Try to get actual space using a file in the drive
+        if let Ok(entries) = fs::read_dir(drive_path) {
+            for entry in entries.flatten().take(1) {
+                if let Ok(metadata) = entry.metadata() {
+                    // This is a simplified approach
+                    // Real implementation would use GetDiskFreeSpaceEx Windows API
+                    return (1_000_000_000_000, 500_000_000_000); // Placeholder
                 }
             }
         }
-        Err(_) => {}
     }
     (0, 0)
 }
@@ -366,19 +363,19 @@ pub async fn index(
                         .and_then(|name| name.to_str())
                         .unwrap_or("file");
                     
-                    return file
+                    file
                         .use_last_modified(true)
                         .set_content_disposition(ContentDisposition {
                             disposition: DispositionType::Attachment,
                             parameters: vec![],
                         })
-                        .into_response(&req);
+                        .into_response(&req)
                 },
-                Err(_) => return fs.error_page(404, "File not found")
+                Err(_) => fs.error_page(404, "File not found")
             }
         }
     } else {
-        return fs.error_page(404, "Path not found");
+        fs.error_page(404, "Path not found")
     }
 }
 
@@ -397,42 +394,40 @@ async fn list_directory(path: &str) -> Result<String, std::io::Error> {
     
     let entries = fs::read_dir(path)?;
     
-    for entry in entries {
-        if let Ok(entry) = entry {
-            if let Ok(metadata) = entry.metadata() {
-                let file_name = entry.file_name().to_string_lossy().to_string();
-                let file_path = entry.path().to_string_lossy().to_string();
-                let modified = metadata.modified()
-                    .map(|time| {
-                        let dt = chrono::DateTime::<chrono::Local>::from(time);
-                        dt.format("%Y-%m-%d %H:%M:%S").to_string()
-                    })
-                    .unwrap_or_else(|_| "Unknown".to_string());
-                
-                let size = if metadata.is_file() {
-                    let bytes = metadata.len();
-                    if bytes >= 1_048_576 {
-                        format!("{:.2} MB", bytes as f64 / 1_048_576.0)
-                    } else {
-                        format!("{:.2} KB", bytes as f64 / 1_024.0)
-                    }
+    for entry in entries.flatten() {
+        if let Ok(metadata) = entry.metadata() {
+            let file_name = entry.file_name().to_string_lossy().to_string();
+            let file_path = entry.path().to_string_lossy().to_string();
+            let modified = metadata.modified()
+                .map(|time| {
+                    let dt = chrono::DateTime::<chrono::Local>::from(time);
+                    dt.format("%Y-%m-%d %H:%M:%S").to_string()
+                })
+                .unwrap_or_else(|_| "Unknown".to_string());
+            
+            let size = if metadata.is_file() {
+                let bytes = metadata.len();
+                if bytes >= 1_048_576 {
+                    format!("{:.2} MB", bytes as f64 / 1_048_576.0)
                 } else {
-                    "Dir".to_string()
-                };
-                
-                let entry = FileEntry {
-                    name: file_name,
-                    path: file_path,
-                    modified,
-                    size,
-                    is_dir: metadata.is_dir(),
-                };
-                
-                if metadata.is_dir() {
-                    directories.push(entry);
-                } else {
-                    files.push(entry);
+                    format!("{:.2} KB", bytes as f64 / 1_024.0)
                 }
+            } else {
+                "Dir".to_string()
+            };
+            
+            let entry = FileEntry {
+                name: file_name,
+                path: file_path,
+                modified,
+                size,
+                is_dir: metadata.is_dir(),
+            };
+            
+            if metadata.is_dir() {
+                directories.push(entry);
+            } else {
+                files.push(entry);
             }
         }
     }
@@ -628,7 +623,7 @@ pub async fn preview(
                 let mut file = File::open(file_path).await?;
                 
                 let mut content = Vec::new();
-                if let Err(_) = file.read_to_end(&mut content).await {
+                if (file.read_to_end(&mut content).await).is_err() {
                     return Ok(fs.error_page(500, "Error reading file"));
                 }
                 
@@ -1489,11 +1484,11 @@ fn render_directory_template(template: &DirectoryTemplate) -> String {
     ));
     }
 
-    let html = html
-        .replace("{{directories}}", &directories_html)
-        .replace("{{files}}", &files_html);
+    
 
     html
+        .replace("{{directories}}", &directories_html)
+        .replace("{{files}}", &files_html)
 }
 
 #[get("/download")]

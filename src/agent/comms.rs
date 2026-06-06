@@ -1112,7 +1112,7 @@ impl CommsEngine {
 
         let mut output = format!(" Active Transports ({}) \n\n", transports.len());
         for (agent_id, transport) in transports.iter() {
-            let healthy = if transport.is_healthy().await { "" } else { "" };
+            let healthy = if transport.is_healthy().await { "OK" } else { "DOWN" };
             output.push_str(&format!(
                 "{} [{}]  {}\n",
                 healthy,

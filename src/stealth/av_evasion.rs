@@ -57,12 +57,12 @@ impl FunctionDispatcher {
         // Register obfuscated operations
         self.operations.insert(
             format!("{}_env", base_name),
-            Box::new(|| perform_environment_validation())
+            Box::new(perform_environment_validation)
         );
         
         self.operations.insert(
             format!("{}_init", base_name),
-            Box::new(|| perform_initialization_sequence())
+            Box::new(perform_initialization_sequence)
         );
         
         self.initialized = true;
@@ -213,7 +213,7 @@ fn perform_environment_validation() -> bool {
     }
     
     // Additional environment checks disguised as system requirements
-    let system_checks = vec![
+    let system_checks = [
         check_system_memory(),
         check_network_availability(),
         check_file_system_access(),

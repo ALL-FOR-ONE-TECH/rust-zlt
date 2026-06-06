@@ -306,7 +306,7 @@ impl PpidSpoofer {
             CloseHandle(process_info.hThread);
 
             let blockdll_str = if block_dlls { " [BlockDLL]" } else { "" };
-            info!("[PPID] ✓ Spawned '{}' (PID: {}) under {} (PID: {}){}",
+            info!("[PPID]  Spawned '{}' (PID: {}) under {} (PID: {}){}",
                 command, child_pid, self.parent_name, self.parent_pid, blockdll_str);
 
             SpoofResult::Success {

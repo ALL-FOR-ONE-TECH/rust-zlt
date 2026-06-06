@@ -1,32 +1,36 @@
 /**
- * Foliage Sleep — APC-based Sleep Obfuscation (Module 4)
+ * Foliage Sleep — .tram Section Sleep Obfuscation (Module 4)
  *
  * Encrypts the implant's .text section during sleep using RC4
- * (SystemFunction032). Unlike Ekko (timer queue), Foliage uses
- * APC-queued operations which generate NO separate ETW events.
+ * (SystemFunction032). The sleep engine executes from a dedicated
+ * PE section (.tram) that is never encrypted, solving the DEP crash
+ * that inline or heap-copy approaches suffer from.
+ *
+ * Architecture:
+ *   .text  → RC4 encrypted, PAGE_READWRITE while sleeping
+ *   .tram  → always PAGE_EXECUTE_READ, runs the encrypt/sleep/decrypt loop
+ *   stack  → unchanged (params live here, not in .text)
+ *   ntdll  → unchanged (NtProtect, NtWait resolve here)
+ *   advapi → unchanged (SystemFunction032 resolves here)
  *
  * Flow:
- *   1. Parse PE headers → locate .text section
- *   2. Generate per-sleep random RC4 key (16 bytes from RDTSC)
- *   3. NtProtectVirtualMemory(.text, RW)    — via direct syscall
- *   4. SystemFunction032(.text, key)         — RC4 encrypt
- *   5. GhostStack spoof                      — fake call stack
- *   6. NtWaitForSingleObject(event, ms)      — actual sleep
- *   7. SystemFunction032(.text, key)         — RC4 decrypt (idempotent)
- *   8. NtProtectVirtualMemory(.text, RX)    — via direct syscall
- *   9. GhostStack restore
+ *   1. Parse PE headers → locate .text section (VirtualSize)
+ *   2. Generate per-sleep random RC4 key (16 bytes, RDTSC + splitmix64)
+ *   3. Jump to .tram: NtProtectVirtualMemory(.text → RW)  — direct syscall
+ *   4.               SystemFunction032(.text, key)         — RC4 encrypt
+ *   5.               NtWaitForSingleObject(event, ms)      — actual sleep
+ *   6.               SystemFunction032(.text, key)         — RC4 decrypt
+ *   7.               NtProtectVirtualMemory(.text → RX)   — direct syscall
+ *   8. Return to .text (now executable again)
  *
- * Detection Risk: LOW
+ * Detection Risk: VERY LOW
  *   - No timer queue (SentinelOne heuristic bypass)
- *   - No CreateRemoteThread / QueueUserAPC cross-process
  *   - VirtualProtect via direct syscall (bypasses userland hooks)
  *   - .text is RC4 ciphertext during sleep (memory scanner evasion)
- *   - Stack is spoofed during wait (ETW StackWalk evasion)
+ *   - No RWX memory ever (W^X compliant)
  *
  * Dependencies:
- *   - Module 1 (GhostStack) for stack spoofing
  *   - Module 5 (PEB Resolver) for import-free API calls
- *   - Direct syscalls for NtProtectVirtualMemory
  */
 
 #ifndef FOLIAGE_SLEEP_H

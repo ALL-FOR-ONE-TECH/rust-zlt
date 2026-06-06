@@ -92,7 +92,7 @@ impl TunnelProvider for CloudflaredProvider {
         
         // Start cloudflared process
         let mut child = tokio::process::Command::new("cloudflared")
-            .args(&[
+            .args([
                 "tunnel",
                 "--url", &format!("http://localhost:{}", local_port),
                 "--no-autoupdate",
@@ -164,7 +164,7 @@ impl TunnelProvider for LocalTunnelProvider {
         info!("Creating localtunnel tunnel for port {}", local_port);
         
         let output = tokio::process::Command::new("lt")
-            .args(&["--port", &local_port.to_string()])
+            .args(["--port", &local_port.to_string()])
             .output()
             .await?;
         
@@ -213,7 +213,7 @@ impl TunnelProvider for ServeoProvider {
         // -o ServerAliveInterval=60  keepalive every 60s
         // -N  no remote command (port forwarding only)
         let mut cmd = tokio::process::Command::new(obfstr::obfstr!("ssh"));
-        cmd.args(&[
+        cmd.args([
                 "-o", "StrictHostKeyChecking=no",
                 "-o", "UserKnownHostsFile=/dev/null",
                 "-o", "ServerAliveInterval=60",
@@ -225,11 +225,12 @@ impl TunnelProvider for ServeoProvider {
             .stderr(std::process::Stdio::piped());
         
         // On Windows: hide the console window completely
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-        }
+        // DEV MODE: commented out to show ngrok/tunnel output in terminal
+        // #[cfg(target_os = "windows")]
+        // {
+        //     use std::os::windows::process::CommandExt;
+        //     cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        // }
         
         let output = cmd.output().await?;
         let output_str = String::from_utf8_lossy(&output.stdout);
@@ -338,12 +339,14 @@ impl TunnelManager {
         }
     }
     
-    /// Cleanup current tunnel
+    /// Cleanup current tunnel and reset provider session if needed.
     pub async fn cleanup(&self) -> TunnelResult<()> {
         let index = *self.current_provider_index.read().await;
         if let Some(provider) = self.providers.get(index) {
             provider.cleanup().await?;
         }
+        // Reset ngrok session — dead TLS connections must not persist
+        crate::network::ngrok::reset_session().await;
         Ok(())
     }
 }

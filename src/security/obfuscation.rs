@@ -67,12 +67,12 @@ impl ControlFlowObfuscator {
         // Initialize opaque predicates (always true/false but hard to analyze)
         obfuscator.predicates.push(Box::new(|| {
             let x = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos() as u64;
-            (x * 2) % 2 == 0 // Always true
+            (x * 2).is_multiple_of(2) // Always true
         }));
         
         obfuscator.predicates.push(Box::new(|| {
             let x = StdRng::from_entropy().gen::<u32>();
-            x.wrapping_mul(x) >= 0 // Always true
+            x.wrapping_mul(x).count_ones() <= 32 // Opaque predicate: always true
         }));
         
         obfuscator.predicates.push(Box::new(|| {

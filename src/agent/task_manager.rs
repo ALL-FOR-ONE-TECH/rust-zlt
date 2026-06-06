@@ -395,7 +395,7 @@ impl TaskResult {
     
     /// Format for Telegram notification
     pub fn to_telegram_message(&self) -> String {
-        let status = if self.success { "" } else { "" };
+        let status = if self.success { "OK" } else { "FAIL" };
         let duration = self.execution_time_ms
             .map(|ms| format!(" ({}ms)", ms))
             .unwrap_or_default();
@@ -613,15 +613,20 @@ impl TaskManager {
     
     /// Queue a task and wait for its result
     /// 
-    /// This is the synchronous version  blocks until the agent executes
-    /// the task and returns a result (or timeout). Used by Telegram bot
-    /// commands that need to show output immediately.
+    /// Caps timeout at 60s to prevent async worker thread exhaustion.
+    /// On timeout, marks task as TimedOut and removes from agent queue.
+    /// Used by Telegram bot commands needing immediate output.
     pub async fn queue_and_wait(
         &self, 
         task: Task, 
         timeout: std::time::Duration,
     ) -> Result<TaskResult, String> {
+        // Cap timeout to prevent holding an async worker for minutes
+        const MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+        let capped_timeout = timeout.min(MAX_WAIT);
+
         let task_id = task.id.clone();
+        let agent_id = task.agent_id.clone();
         
         // Create a one-shot channel for the result
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -633,15 +638,37 @@ impl TaskManager {
         // Queue the task
         self.queue_task(task).await;
         
-        // Wait for result with timeout
-        match tokio::time::timeout(timeout, rx).await {
+        // Wait for result with capped timeout
+        match tokio::time::timeout(capped_timeout, rx).await {
             Ok(Ok(result)) => Ok(result),
-            Ok(Err(_)) => Err("Result channel closed unexpectedly".to_string()),
-            Err(_) => {
-                // Cleanup waiter on timeout
+            Ok(Err(_)) => {
+                // Channel dropped — clean up waiter
                 let mut waiters = self.result_waiters.write().await;
                 waiters.remove(&task_id);
-                Err(format!("Task [{}] timed out after {:?}", &task_id[..8.min(task_id.len())], timeout))
+                Err("Result channel closed unexpectedly".to_string())
+            }
+            Err(_) => {
+                // Timeout — clean up waiter
+                {
+                    let mut waiters = self.result_waiters.write().await;
+                    waiters.remove(&task_id);
+                }
+                // Mark task as timed out in history so agent skips stale task
+                {
+                    let mut history = self.task_history.write().await;
+                    if let Some(task) = history.get_mut(&task_id) {
+                        task.status = TaskStatus::TimedOut;
+                        task.completed_at = Some(Utc::now());
+                    }
+                }
+                // Remove from agent pending queue to prevent ghost execution
+                {
+                    let mut queues = self.queues.write().await;
+                    if let Some(queue) = queues.get_mut(&agent_id) {
+                        queue.retain(|t| t.id != task_id);
+                    }
+                }
+                Err(format!("Task [{}] timed out after {:?}", &task_id[..8.min(task_id.len())], capped_timeout))
             }
         }
     }

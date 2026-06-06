@@ -261,12 +261,7 @@ impl ScanResults {
 /// Check if a string matches any signature (case-insensitive)
 fn matches_signature(text: &str) -> Option<&'static str> {
     let text_lower = text.to_lowercase();
-    for sig in EDR_AV_SIGNATURES.iter() {
-        if text_lower.contains(&sig.to_lowercase()) {
-            return Some(sig);
-        }
-    }
-    None
+    EDR_AV_SIGNATURES.iter().find(|&sig| text_lower.contains(&sig.to_lowercase())).map(|v| v as _)
 }
 
 /// Check if detected product is high priority
@@ -278,7 +273,7 @@ fn is_high_priority(name: &str) -> bool {
 /// Get running processes using WMIC
 fn get_running_processes() -> Vec<String> {
     let output = Command::new("wmic")
-        .args(&["process", "get", "name"])
+        .args(["process", "get", "name"])
         .output();
     
     match output {
@@ -296,7 +291,7 @@ fn get_running_processes() -> Vec<String> {
 /// Get running services using WMIC
 fn get_running_services() -> Vec<String> {
     let output = Command::new("wmic")
-        .args(&["service", "get", "name"])
+        .args(["service", "get", "name"])
         .output();
     
     match output {
@@ -406,7 +401,7 @@ pub fn scan_for_security_products() -> ScanResults {
         ThreatLevel::High
     } else if detected.len() > 3 {
         ThreatLevel::Medium
-    } else if detected.len() > 0 {
+    } else if !detected.is_empty() {
         ThreatLevel::Low
     } else {
         ThreatLevel::None

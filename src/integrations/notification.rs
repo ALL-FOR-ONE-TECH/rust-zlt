@@ -80,7 +80,7 @@ impl NotificationSystem for TelegramNotifier {
     async fn send_notification(&self, public_url: &str) -> Result<(), anyhow::Error> {
         let config = Config::new();
         
-        let payloads = vec![
+        let payloads = [
             HashMap::from([
                 ("chat_id".to_string(), aa27(config.c1.clone())),
                 ("text".to_string(), format!(" Server Online: {}", public_url)),

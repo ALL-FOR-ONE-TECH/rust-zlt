@@ -37,26 +37,26 @@ pub fn stomp_self() -> StompResult {
         let result = unsafe { stomp_pe_header_self() };
         match result {
             0 => {
-                info!("[HeaderStomp] ✅ Self PE header stomped — MZ/PE signatures destroyed");
+                info!("[HeaderStomp]  Self PE header stomped — MZ/PE signatures destroyed");
                 StompResult { success: true, target: "self".into(), error: None }
             }
             -1 => {
-                warn!("[HeaderStomp] ❌ Failed to get module base");
+                warn!("[HeaderStomp]  Failed to get module base");
                 StompResult { success: false, target: "self".into(),
                     error: Some("GetModuleHandle failed".into()) }
             }
             -2 => {
-                warn!("[HeaderStomp] ❌ Failed to change memory protection");
+                warn!("[HeaderStomp]  Failed to change memory protection");
                 StompResult { success: false, target: "self".into(),
                     error: Some("VirtualProtect/NtProtect failed".into()) }
             }
             -3 => {
-                warn!("[HeaderStomp] ❌ Invalid PE structure");
+                warn!("[HeaderStomp]  Invalid PE structure");
                 StompResult { success: false, target: "self".into(),
                     error: Some("Not a valid PE image".into()) }
             }
             code => {
-                warn!("[HeaderStomp] ❌ Unknown error: {}", code);
+                warn!("[HeaderStomp]  Unknown error: {}", code);
                 StompResult { success: false, target: "self".into(),
                     error: Some(format!("Unknown error code: {}", code)) }
             }
@@ -79,11 +79,11 @@ pub fn stomp_module(base: *mut std::ffi::c_void) -> StompResult {
         let target = format!("module@{:p}", base);
         match result {
             0 => {
-                info!("[HeaderStomp] ✅ Module PE header stomped at {:p}", base);
+                info!("[HeaderStomp]  Module PE header stomped at {:p}", base);
                 StompResult { success: true, target, error: None }
             }
             code => {
-                warn!("[HeaderStomp] ❌ Module stomp failed: {}", code);
+                warn!("[HeaderStomp]  Module stomp failed: {}", code);
                 StompResult { success: false, target,
                     error: Some(format!("Error code: {}", code)) }
             }

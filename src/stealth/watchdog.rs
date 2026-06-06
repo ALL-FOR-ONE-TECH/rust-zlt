@@ -137,7 +137,7 @@ impl Watchdog {
         std::thread::Builder::new()
             .name("ztl-watchdog".into())
             .spawn(move || {
-                info!("[Watchdog] ✅ Started — heartbeat={}, xor={}",
+                info!("[Watchdog]  Started — heartbeat={}, xor={}",
                     config.monitor_heartbeat, config.enable_xor_rotation);
 
                 // Set initial heartbeat
@@ -153,11 +153,11 @@ impl Watchdog {
 
                     // Check heartbeat
                     if config.monitor_heartbeat && !is_alive() {
-                        error!("[Watchdog] ⚠️ Agent heartbeat timeout — possible hang!");
+                        error!("[Watchdog] ️ Agent heartbeat timeout — possible hang!");
                         // Could trigger recovery here
                     }
 
-                    debug!("[Watchdog] 💚 Agent alive");
+                    debug!("[Watchdog]  Agent alive");
                 }
             })
             .is_ok()
@@ -217,7 +217,7 @@ impl Watchdog {
     /// Status summary for Telegram reporting
     pub fn to_telegram_status(&self) -> String {
         format!(
-            "🛡️ Watchdog Status\n\
+            "️ Watchdog Status\n\
              ├ Active: {}\n\
              ├ Heartbeat OK: {}\n\
              ├ Restarts: {}\n\

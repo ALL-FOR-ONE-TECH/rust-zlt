@@ -114,7 +114,7 @@ impl AutostartManager {
         );
         
         let output = hidden_cmd("powershell")
-            .args(&["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_script])
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_script])
             .output()?;
         
         if output.status.success() {

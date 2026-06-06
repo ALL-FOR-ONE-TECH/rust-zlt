@@ -45,9 +45,14 @@ static void stomp_get_random(unsigned char* buf, int size) {
     HMODULE hAdvapi = GetModuleHandleA("advapi32.dll");
     if (!hAdvapi) hAdvapi = LoadLibraryA("advapi32.dll");
     if (hAdvapi) {
-        /* RtlGenRandom is exported as "SystemFunction036" */
+        /* RtlGenRandom is exported as "SystemFunction036".
+         * Suppress -Wcast-function-type: FARPROC cast is the standard
+         * Windows GetProcAddress idiom and is always required here. */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wcast-function-type"
         RtlGenRandomFunc pRtlGenRandom =
             (RtlGenRandomFunc)GetProcAddress(hAdvapi, "SystemFunction036");
+#pragma GCC diagnostic pop
         if (pRtlGenRandom) {
             pRtlGenRandom(buf, size);
             return;

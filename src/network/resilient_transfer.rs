@@ -73,7 +73,7 @@ impl ResilientTransfer {
         Fut: std::future::Future<Output = Result<(), Box<dyn std::error::Error>>>,
     {
         let file_size = metadata(file_path).await?.len();
-        let total_chunks = (file_size + self.chunk_size as u64 - 1) / self.chunk_size as u64;
+        let total_chunks = file_size.div_ceil(self.chunk_size as u64);
         
         info!("Starting upload: {} bytes in {} chunks", file_size, total_chunks);
         
@@ -138,7 +138,7 @@ impl ResilientTransfer {
         F: Fn(u64, usize) -> Fut,
         Fut: std::future::Future<Output = Result<Vec<u8>, Box<dyn std::error::Error>>>,
     {
-        let total_chunks = (total_size + self.chunk_size as u64 - 1) / self.chunk_size as u64;
+        let total_chunks = total_size.div_ceil(self.chunk_size as u64);
         
         info!("Starting download: {} bytes in {} chunks", total_size, total_chunks);
         

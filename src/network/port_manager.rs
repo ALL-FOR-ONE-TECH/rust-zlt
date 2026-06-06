@@ -100,13 +100,10 @@ impl PortManager {
     /// Check if port is actively serving (by trying to connect)
     fn is_port_serving(port: u16) -> bool {
         use std::net::TcpStream;
-        match TcpStream::connect_timeout(
+        TcpStream::connect_timeout(
             &format!("127.0.0.1:{}", port).parse().unwrap_or_else(|_| "127.0.0.1:0".parse().unwrap()),
             std::time::Duration::from_millis(500)
-        ) {
-            Ok(_) => true,  // Connection succeeded = server is running
-            Err(_) => false, // Connection failed = server is down
-        }
+        ).is_ok()
     }
     
     /// Get the current active port

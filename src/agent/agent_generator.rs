@@ -212,8 +212,8 @@ impl GeneratedPayload {
             self.config.c2_urls.join(", "),
             self.config.sleep_secs, self.config.jitter_percent,
             kill_date,
-            if self.config.include_dotnet { "" } else { "" },
-            if self.config.include_bof { "" } else { "" },
+            if self.config.include_dotnet { "yes" } else { "no" },
+            if self.config.include_bof { "yes" } else { "no" },
             self.generated_at.format("%Y-%m-%d %H:%M UTC"),
         )
     }

@@ -36,14 +36,25 @@ fn main() {
                 .file("src/native/asm/ghoststack.S")
                 .compile("ztl_ghoststack");
             
-            // MinGW linker flag for GUI subsystem
-            println!("cargo:rustc-link-arg=-Wl,--subsystem,windows");
+            // Note: GCC automatically marks the .tram section with PE execute
+            // characteristics (CNT_CODE|MEM_EXECUTE|MEM_READ) because it contains
+            // code placed via __attribute__((section(".tram"))). No extra linker
+            // flags are needed for that.
+            //
+            // However, we must prevent the linker from GC-discarding .tram since
+            // it is only referenced via a cast function pointer (no direct call
+            // from .text that the linker can trace statically).
+            println!("cargo:rustc-link-arg=-Wl,--no-gc-sections");
+
+            // DEV MODE: commented out - this forces GUI subsystem at linker level, hides terminal
+            // println!("cargo:rustc-link-arg=-Wl,--subsystem,windows");
+
         } else {
-            // MSVC: ASM stubs are inline in the C++ (shellcode approach)
-            // GhostStack MASM stubs would need ml64.exe -- handled by C fallback
-            println!("cargo:rustc-link-arg=/SUBSYSTEM:WINDOWS");
-            println!("cargo:rustc-link-arg=/ENTRY:mainCRTStartup");
+            // DEV MODE: commented out - forces GUI subsystem, hides terminal
+            // println!("cargo:rustc-link-arg=/SUBSYSTEM:WINDOWS");
+            // println!("cargo:rustc-link-arg=/ENTRY:mainCRTStartup");
         }
+
         
         // ═══════════════════════════════════════════════════════════════
         // 2. PE Resource Spoofing (version info)

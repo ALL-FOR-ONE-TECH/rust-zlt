@@ -172,7 +172,7 @@ fn num_cpus() -> u32 {
 fn get_ram_gb() -> u64 {
 
     let output = hidden_cmd("wmic")
-        .args(&["ComputerSystem", "get", "TotalPhysicalMemory", "/value"])
+        .args(["ComputerSystem", "get", "TotalPhysicalMemory", "/value"])
         .output();
     
     if let Ok(output) = output {
@@ -193,7 +193,7 @@ fn get_uptime_minutes() -> u64 {
 
     // Use systeminfo to get uptime
     let output = hidden_cmd("wmic")
-        .args(&["os", "get", "LastBootUpTime", "/value"])
+        .args(["os", "get", "LastBootUpTime", "/value"])
         .output();
     
     if let Ok(output) = output {
@@ -266,7 +266,7 @@ fn is_emulated() -> bool {
     let elapsed = start.elapsed().as_millis();
     
     // If sleep took < 400ms or > 2000ms, likely emulated
-    if elapsed < 400 || elapsed > 2000 {
+    if !(400..=2000).contains(&elapsed) {
         return true;
     }
     
@@ -298,7 +298,7 @@ fn is_emulated() -> bool {
 fn get_screen_resolution() -> (u32, u32) {
 
     let output = hidden_cmd("wmic")
-        .args(&["desktopmonitor", "get", "ScreenWidth,ScreenHeight", "/value"])
+        .args(["desktopmonitor", "get", "ScreenWidth,ScreenHeight", "/value"])
         .output();
     
     if let Ok(output) = output {

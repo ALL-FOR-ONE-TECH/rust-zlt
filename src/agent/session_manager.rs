@@ -39,6 +39,11 @@ use serde::{Serialize, Deserialize};
 use uuid::Uuid;
 use log::{info, warn, debug};
 
+/// Maximum number of child sessions per agent (prevents Sybil attack on pivot tracking)
+const MAX_CHILD_SESSIONS: usize = 256;
+/// Maximum total sessions before rejecting new agents
+const MAX_TOTAL_SESSIONS: usize = 4096;
+
 // 
 // AGENT STATUS & METADATA
 // 
@@ -619,7 +624,7 @@ impl SessionGraph {
         depth: usize,
     ) {
         let indent = "  ".repeat(depth);
-        let prefix = if depth == 0 { "" } else { "" };
+        let prefix = if depth == 0 { ">" } else { "-" };
         
         if let Some(session) = sessions.get(agent_id) {
             output.push_str(&format!(
@@ -705,6 +710,11 @@ impl SessionManager {
             // Update parent's child list
             let mut sessions = self.sessions.write().await;
             if let Some(parent) = sessions.get_mut(pid) {
+                if parent.child_ids.len() >= MAX_CHILD_SESSIONS {
+                    warn!("Agent {} exceeded max child limit ({}) - rejecting pivot registration",
+                          &pid[..8], MAX_CHILD_SESSIONS);
+                    return String::new();
+                }
                 parent.child_ids.push(session.id.clone());
             }
             
@@ -731,6 +741,10 @@ impl SessionManager {
         
         {
             let mut sessions = self.sessions.write().await;
+            if sessions.len() >= MAX_TOTAL_SESSIONS {
+                warn!("Session registry full ({}) - rejecting new agent", MAX_TOTAL_SESSIONS);
+                return String::new();
+            }
             sessions.insert(agent_id.clone(), session);
         }
         

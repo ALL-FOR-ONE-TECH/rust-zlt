@@ -195,7 +195,7 @@ fn check_vm_processes() -> (bool, Option<VmType>, Vec<String>) {
         let mut entry: PROCESSENTRY32W = std::mem::zeroed();
         entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
         
-        if Process32FirstW(snapshot, &mut entry) != FALSE as i32 {
+        if Process32FirstW(snapshot, &mut entry) != FALSE {
             loop {
                 let name_len = entry.szExeFile.iter()
                     .position(|&c| c == 0)
@@ -223,7 +223,7 @@ fn check_vm_processes() -> (bool, Option<VmType>, Vec<String>) {
                     }
                 }
                 
-                if Process32NextW(snapshot, &mut entry) == FALSE as i32 {
+                if Process32NextW(snapshot, &mut entry) == FALSE {
                     break;
                 }
             }
@@ -289,7 +289,7 @@ fn check_disk_size() -> (bool, String) {
             std::ptr::null_mut(),
         );
         
-        if result != FALSE as i32 {
+        if result != FALSE {
             let gb = total_bytes / 1_000_000_000;
             if gb < 60 {
                 return (true, format!("Small disk: {}GB (suspicious)", gb));
@@ -386,7 +386,7 @@ fn check_real_user_apps() -> (u8, Vec<String>) {
         let mut entry: PROCESSENTRY32W = std::mem::zeroed();
         entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
         
-        if Process32FirstW(snapshot, &mut entry) != FALSE as i32 {
+        if Process32FirstW(snapshot, &mut entry) != FALSE {
             loop {
                 let name_len = entry.szExeFile.iter()
                     .position(|&c| c == 0)
@@ -400,7 +400,7 @@ fn check_real_user_apps() -> (u8, Vec<String>) {
                     }
                 }
                 
-                if Process32NextW(snapshot, &mut entry) == FALSE as i32 {
+                if Process32NextW(snapshot, &mut entry) == FALSE {
                     break;
                 }
             }

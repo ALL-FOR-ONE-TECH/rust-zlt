@@ -59,6 +59,7 @@ use tokio::sync::RwLock;
 #[cfg(target_os = "windows")]
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
+#[allow(clippy::upper_case_acronyms)]
 pub struct GUID {
     pub data1: u32,
     pub data2: u16,
@@ -123,7 +124,7 @@ pub struct DotNetExecResult {
 impl DotNetExecResult {
     /// Format for Telegram output
     pub fn to_telegram_message(&self) -> String {
-        let status = if self.success { "" } else { "" };
+        let status = if self.success { "OK" } else { "FAIL" };
         let mut msg = format!(
             "{} .NET Assembly: {}\n {}ms | AppDomain: {}\n",
             status, self.assembly_name, self.execution_time_ms, self.appdomain_name
@@ -688,7 +689,17 @@ impl DotNetEngine {
             // STEP 3: Create SAFEARRAY from assembly bytes
             // SafeArrayCreateVector(VT_UI1, 0, len)  copy bytes in
             // 
-            let sa_assembly = sa_create_vec(VT_UI1, 0, assembly_bytes.len() as u32);
+            // SAFETY: Guard against u32 truncation. SafeArrayCreateVector takes
+            // a u32 element count. If assembly_bytes.len() > u32::MAX, the cast
+            // truncates the length but copy_nonoverlapping uses the full usize,
+            // causing a catastrophic heap buffer overflow.
+            let assembly_len: u32 = u32::try_from(assembly_bytes.len())
+                .map_err(|_| format!(
+                    "Assembly too large ({} bytes) - exceeds SAFEARRAY u32 limit",
+                    assembly_bytes.len()
+                ))?;
+
+            let sa_assembly = sa_create_vec(VT_UI1, 0, assembly_len);
             if sa_assembly.is_null() {
                 return Err("SafeArrayCreateVector failed for assembly bytes".to_string());
             }
@@ -702,10 +713,10 @@ impl DotNetEngine {
             std::ptr::copy_nonoverlapping(
                 assembly_bytes.as_ptr(),
                 sa_data as *mut u8,
-                assembly_bytes.len(),
+                assembly_len as usize,
             );
             sa_unaccess_data(sa_assembly);
-            debug!("[.NET] SAFEARRAY created with {} bytes", assembly_bytes.len());
+            debug!("[.NET] SAFEARRAY created with {} bytes", assembly_len);
 
             // 
             // STEP 4: Call _AppDomain::Load_3(SAFEARRAY)  _Assembly

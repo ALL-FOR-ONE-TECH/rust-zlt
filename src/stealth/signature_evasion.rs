@@ -264,7 +264,7 @@ where
 /// Detect analysis environment
 fn detect_analysis_environment() -> bool {
     // Check for common analysis tools
-    let analysis_indicators = vec![
+    let analysis_indicators = [
         std::env::var("_NT_SYMBOL_PATH").is_ok(),
         std::env::var("_NT_ALT_SYMBOL_PATH").is_ok(),
         std::env::var("COMPLUS_Version").is_ok(),

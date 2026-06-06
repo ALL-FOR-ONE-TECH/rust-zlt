@@ -66,7 +66,7 @@ unsigned int peb_hash_ascii(const char* str);
  * Compute ROR-13 hash of a Unicode (wide) string at runtime.
  * Automatically lowercases for case-insensitive DLL matching.
  */
-unsigned int peb_hash_unicode(const wchar_t* str);
+unsigned int peb_hash_unicode(const wchar_t* str, unsigned short byte_len);
 
 /**
  * Init / status. init() caches ntdll + kernel32 base addresses.
@@ -81,58 +81,61 @@ int  peb_resolver_is_ready(void);
  *            or: peb_hash_unicode(L"kernel32.dll")
  * ========================================================================= */
 
-/* DLL name hashes (Unicode, case-insensitive ROR-13) */
-#define H_NTDLL                         0x3CFA685Du
-#define H_KERNEL32                      0x6A4ABC5Bu
-#define H_KERNELBASE                    0x03F87B59u
-#define H_ADVAPI32                      0x334A7854u
-#define H_USER32                        0x63C84283u
-#define H_MSVCRT                        0x7C8B22E3u
+/* DLL name hashes (Unicode, case-insensitive ROR-13)
+ * Computed by: peb_hash_unicode(L"name", wcslen(L"name") * 2) */
+#define H_NTDLL                         0xCEF6E822u
+#define H_KERNEL32                      0x8FECD63Fu
+#define H_KERNELBASE                    0x0351A452u
+#define H_ADVAPI32                      0x42CCF79Fu
+#define H_USER32                        0x542EEE26u
+#define H_MSVCRT                        0xD3F6D065u
 
-/* ntdll.dll function hashes (ASCII ROR-13) */
-#define H_NtAllocateVirtualMemory       0xF783B8ECu
-#define H_NtProtectVirtualMemory        0x50E92888u
-#define H_NtFreeVirtualMemory           0x2802C609u
-#define H_NtWriteVirtualMemory          0xC3170192u
-#define H_NtReadVirtualMemory           0xA4CFA21Cu
-#define H_NtCreateThreadEx              0x64DC7453u
-#define H_NtClose                       0x40D6E69Du
-#define H_NtQueryInformationProcess     0x8CDFDB18u
-#define H_NtOpenProcess                 0x4B82F718u
-#define H_NtDelayExecution              0xF5A6C4C2u
-#define H_NtWaitForSingleObject         0xE8AC1B63u
-#define H_NtQueueApcThread              0x0A6664B8u
-#define H_NtSetContextThread            0xFB233FCBu
-#define H_NtGetContextThread            0xEBB0A804u
-#define H_NtResumeThread                0x5A4DA73Cu
-#define H_NtSuspendThread               0xE043A4E2u
-#define H_NtSignalAndWaitForSingleObject 0x38A3C098u
-#define H_RtlInitUnicodeString          0xEF52B589u
-#define H_LdrLoadDll                    0x9E456A43u
+/* ntdll.dll function hashes (ASCII ROR-13)
+ * Computed by: peb_hash_ascii("FunctionName") */
+#define H_NtAllocateVirtualMemory       0xD33BCABDu
+#define H_NtProtectVirtualMemory        0x8C394D89u
+#define H_NtFreeVirtualMemory           0xDB63B5ABu
+#define H_NtWriteVirtualMemory          0xC5108CC2u
+#define H_NtReadVirtualMemory           0x3AEFA5AAu
+#define H_NtCreateThreadEx              0x4D1DEB74u
+#define H_NtClose                       0xDCD44C5Fu
+#define H_NtCreateEvent                 0x97300AF8u
+#define H_NtQueryInformationProcess     0xB10FD839u
+#define H_NtOpenProcess                 0xF0CA9CA0u
+#define H_NtDelayExecution              0xD4F11852u
+#define H_NtWaitForSingleObject         0xAE06C1B2u
+#define H_NtQueueApcThread              0x52E9A746u
+#define H_NtSetContextThread            0x6935E395u
+#define H_NtGetContextThread            0xE935E393u
+#define H_NtResumeThread                0xC54A46C8u
+#define H_NtSuspendThread               0x488D64DCu
+#define H_NtSignalAndWaitForSingleObject 0xF9A1F90Du
+#define H_RtlInitUnicodeString          0x3035D02Au
+#define H_LdrLoadDll                    0xB0988FE4u
 
 /* kernel32.dll function hashes (ASCII ROR-13) */
-#define H_VirtualAlloc                  0x4C0DACC9u
-#define H_VirtualFree                   0x30633ACDu
-#define H_VirtualProtect                0xC38AE110u
+#define H_VirtualAlloc                  0x91AFCA54u
+#define H_VirtualFree                   0x030633ACu
+#define H_VirtualProtect                0x7946C61Bu
 #define H_CreateRemoteThread            0x72BD9CDDu
 #define H_WriteProcessMemory            0xD83D6AA1u
-#define H_ReadProcessMemory             0x489AAB52u
-#define H_LoadLibraryA                  0x726774C0u
-#define H_GetProcAddress                0x7C0DFCAA  /* ironic — for fallback */
-#define H_CloseHandle                   0x528796C6u
-#define H_CreateFileA                   0x4FDAF6D8u
+#define H_ReadProcessMemory             0x579D1BE9u
+#define H_LoadLibraryA                  0xEC0E4E8Eu
+#define H_GetProcAddress                0x7C0DFCAAu /* ironic — for fallback */
+#define H_CloseHandle                   0x0FFD97FBu
+#define H_CreateFileA                   0x7C0017A5u
 #define H_GetModuleHandleA              0xD3324904u
-#define H_OpenProcess                   0xEFE131C0u
-#define H_CreateEventA                  0x0BE057EEu
-#define H_SetEvent                      0x68C0C920u
-#define H_WaitForSingleObject           0xDF1B3DA7u
+#define H_OpenProcess                   0xEFE297C0u
+#define H_CreateEventA                  0x30C4B281u
+#define H_SetEvent                      0xF108744Eu
+#define H_WaitForSingleObject           0xCE05D9ADu
 #define H_Sleep                         0xDB2D49B0u
-#define H_GetCurrentProcess             0x51AE2B6Cu
-#define H_GetCurrentThread              0x07B3A2D4u
-#define H_GetTickCount64                0xDDD84B3Cu
+#define H_GetCurrentProcess             0x7B8F17E6u
+#define H_GetCurrentThread              0xE8CDCFE4u
+#define H_GetTickCount64                0xE62EC931u
 
 /* advapi32.dll function hashes */
-#define H_SystemFunction032             0xE58C8805u
+#define H_SystemFunction032             0xA8A18338u
 
 #ifdef __cplusplus
 }

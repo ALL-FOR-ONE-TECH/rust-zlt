@@ -41,9 +41,27 @@ typedef struct _PEB_LDR_ENTRY {
   PVOID DllBase;
   PVOID EntryPoint;
   ULONG SizeOfImage;
+  /* 4-byte implicit padding here (compiler-inserted for UNICODE_STRING alignment) */
   UNICODE_STRING FullDllName;
   UNICODE_STRING BaseDllName;
 } PEB_LDR_ENTRY;
+
+/* Compile-time verification of x64 offsets against Windows internals.
+ * Source: Vergilius Project, `dt ntdll!_LDR_DATA_TABLE_ENTRY` */
+#ifdef _WIN64
+_Static_assert(
+    __builtin_offsetof(PEB_LDR_ENTRY, DllBase) == 0x30,
+    "PEB_LDR_ENTRY.DllBase must be at offset 0x30 on x64");
+_Static_assert(
+    __builtin_offsetof(PEB_LDR_ENTRY, SizeOfImage) == 0x40,
+    "PEB_LDR_ENTRY.SizeOfImage must be at offset 0x40 on x64");
+_Static_assert(
+    __builtin_offsetof(PEB_LDR_ENTRY, FullDllName) == 0x48,
+    "PEB_LDR_ENTRY.FullDllName must be at offset 0x48 on x64");
+_Static_assert(
+    __builtin_offsetof(PEB_LDR_ENTRY, BaseDllName) == 0x58,
+    "PEB_LDR_ENTRY.BaseDllName must be at offset 0x58 on x64");
+#endif
 
 /* =========================================================================
  * Hash functions — ROR-13 (rotation-based, case-insensitive for Unicode)
@@ -64,17 +82,18 @@ unsigned int peb_hash_ascii(const char *str) {
 
 /**
  * ROR-13 hash of a Unicode string with forced lowercase (for DLL names).
+ * Uses explicit length (in bytes) — UNICODE_STRING is NOT null-terminated.
  */
-unsigned int peb_hash_unicode(const wchar_t *str) {
+unsigned int peb_hash_unicode(const wchar_t *str, unsigned short byte_len) {
   unsigned int h = 0;
-  while (*str) {
-    wchar_t c = *str;
+  unsigned short char_count = byte_len / sizeof(wchar_t);
+  for (unsigned short i = 0; i < char_count; i++) {
+    wchar_t c = str[i];
     /* Force lowercase: A-Z → a-z */
     if (c >= L'A' && c <= L'Z')
       c += 0x20;
     h = (h >> 13) | (h << 19); /* ROR 13 */
     h += (unsigned short)c;
-    str++;
   }
   return h;
 }
@@ -112,7 +131,9 @@ static BYTE *find_module_by_hash(unsigned int dll_hash) {
 
     if (mod->DllBase && mod->BaseDllName.Buffer &&
         mod->BaseDllName.Length > 0) {
-      unsigned int hash = peb_hash_unicode(mod->BaseDllName.Buffer);
+      /* Use Length field — Buffer is NOT null-terminated */
+      unsigned int hash = peb_hash_unicode(
+          mod->BaseDllName.Buffer, mod->BaseDllName.Length);
       if (hash == dll_hash)
         return (BYTE *)mod->DllBase;
     }
@@ -267,8 +288,9 @@ unsigned int peb_hash_ascii(const char *s) {
   (void)s;
   return 0;
 }
-unsigned int peb_hash_unicode(const void *s) {
+unsigned int peb_hash_unicode(const void *s, unsigned short len) {
   (void)s;
+  (void)len;
   return 0;
 }
 void *peb_resolve_api(unsigned int d, unsigned int f) {

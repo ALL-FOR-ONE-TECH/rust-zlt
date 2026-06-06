@@ -43,7 +43,7 @@ impl BehavioralCamouflage {
             #[cfg(windows)]
             {
                 let _ = hidden_cmd("reg")
-                    .args(&["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer"])
+                    .args(["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer"])
                     .output();
             }
         }));
@@ -51,7 +51,7 @@ impl BehavioralCamouflage {
         // Network connectivity checks (legitimate)
         self.legitimate_actions.push(Box::new(|| {
             let _ = hidden_cmd("ping")
-                .args(&["-n", "1", "8.8.8.8"])
+                .args(["-n", "1", "8.8.8.8"])
                 .output();
         }));
         
@@ -125,7 +125,7 @@ impl BehavioralCamouflage {
         #[cfg(windows)]
         {
             let _ = hidden_cmd("cmd")
-                .args(&["/c", "ver"])
+                .args(["/c", "ver"])
                 .output();
         }
         
@@ -150,7 +150,7 @@ impl BehavioralCamouflage {
         #[cfg(windows)]
         {
             let _ = hidden_cmd("reg")
-                .args(&["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes"])
+                .args(["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes"])
                 .output();
         }
         
@@ -174,7 +174,7 @@ impl BehavioralCamouflage {
             #[cfg(windows)]
             {
                 let _ = hidden_cmd("ping")
-                    .args(&["-n", "1", "-w", "1000", host])
+                    .args(["-n", "1", "-w", "1000", host])
                     .output();
             }
             
@@ -277,11 +277,11 @@ pub fn perform_legitimate_file_operations() {
 pub fn perform_legitimate_registry_operations() {
     // Query standard registry keys that normal applications access
     let _ = hidden_cmd("reg")
-        .args(&["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"])
+        .args(["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"])
         .output();
         
     let _ = hidden_cmd("reg")
-        .args(&["query", "HKLM\\Software\\Microsoft\\Windows\\CurrentVersion"])
+        .args(["query", "HKLM\\Software\\Microsoft\\Windows\\CurrentVersion"])
         .output();
 }
 

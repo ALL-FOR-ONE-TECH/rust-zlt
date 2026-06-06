@@ -10,13 +10,14 @@ use std::process::Command;
 /// Create a std::process::Command with CREATE_NO_WINDOW on Windows.
 /// This prevents ANY console window from appearing when spawning processes.
 pub fn hidden_cmd(program: &str) -> Command {
-    let mut cmd = Command::new(program);
+    let cmd = Command::new(program);
     
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-    }
+    // DEV MODE: commented out to show child process windows for debugging
+    // #[cfg(target_os = "windows")]
+    // {
+    //     use std::os::windows::process::CommandExt;
+    //     cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    // }
     
     cmd
 }
@@ -24,17 +25,18 @@ pub fn hidden_cmd(program: &str) -> Command {
 /// Create a tokio::process::Command with CREATE_NO_WINDOW on Windows.
 /// Async version for use with tokio runtime.
 pub fn hidden_cmd_async(program: &str) -> tokio::process::Command {
-    let mut cmd = tokio::process::Command::new(program);
+    let cmd = tokio::process::Command::new(program);
     
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-    }
+    // DEV MODE: commented out to show child process output for debugging
+    // #[cfg(target_os = "windows")]
+    // {
+    //     use std::os::windows::process::CommandExt;
+    //     cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    // }
     
-    // Always pipe stdout/stderr to prevent console attachment
-    cmd.stdout(std::process::Stdio::piped());
-    cmd.stderr(std::process::Stdio::piped());
+    // DEV MODE: commented out piping so child stdout/stderr prints to terminal
+    // cmd.stdout(std::process::Stdio::piped());
+    // cmd.stderr(std::process::Stdio::piped());
     
     cmd
 }

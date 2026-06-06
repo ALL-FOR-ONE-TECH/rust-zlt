@@ -473,7 +473,7 @@ pub struct BofExecResult {
 impl BofExecResult {
     /// Format for Telegram
     pub fn to_telegram_message(&self) -> String {
-        let status = if self.success { "" } else { "" };
+        let status = if self.success { "OK" } else { "FAIL" };
         let mut msg = format!(
             "{} BOF: {} ({}ms)\n Sections: {} | Symbols: {} | Relocs: {}\n",
             status, self.bof_name, self.execution_time_ms,
@@ -626,10 +626,8 @@ impl ParsedCoff {
         for symbol in &self.symbols {
             let name = symbol.name_str(&self.string_table);
             // BOF entry point is "go" or "_go" (with underscore for 32-bit)
-            if name == "go" || name == "_go" {
-                if symbol.section_number > 0 {
-                    return Some((symbol.section_number as usize - 1, symbol.value));
-                }
+            if (name == "go" || name == "_go") && symbol.section_number > 0 {
+                return Some((symbol.section_number as usize - 1, symbol.value));
             }
         }
         None
@@ -833,10 +831,18 @@ impl BofEngine {
                 if symbol.section_number > 0 {
                     let sec_idx = symbol.section_number as usize - 1;
                     if sec_idx < section_bases.len() && !section_bases[sec_idx].is_null() {
-                        let addr = unsafe {
-                            section_bases[sec_idx].add(symbol.value as usize) as usize
-                        };
-                        symbol_addresses.insert(si, addr);
+                        // BOUNDS CHECK: verify symbol.value within section
+                        let section_size = coff.sections[sec_idx].size_of_raw_data as usize;
+                        let sym_offset = symbol.value as usize;
+                        if sym_offset > section_size {
+                            warn!("[BOF] Symbol {} offset 0x{:X} exceeds section {} size 0x{:X} - skipping",
+                                  si, sym_offset, sec_idx, section_size);
+                        } else {
+                            let addr = unsafe {
+                                section_bases[sec_idx].add(sym_offset) as usize
+                            };
+                            symbol_addresses.insert(si, addr);
+                        }
                     }
                 }
                 continue;
@@ -875,20 +881,56 @@ impl BofEngine {
             warn!("[BOF] Unresolved symbol: {}", name);
         }
 
-        // Step 3: Apply relocations
+        // Step 3: Apply relocations (with bounds checking)
         for (sec_idx, relocs) in &coff.relocations {
             let section_base = section_bases[*sec_idx];
             if section_base.is_null() { continue; }
-            
+
+            let section_size = coff.sections[*sec_idx].size_of_raw_data as usize;
+
             for reloc in relocs {
                 let sym_addr = symbol_addresses.get(&(reloc.symbol_table_index as usize))
                     .copied()
                     .unwrap_or(0);
                 
                 if sym_addr == 0 { continue; }
-                
-                let patch_addr = unsafe { section_base.add(reloc.virtual_address as usize) };
-                
+
+                let patch_offset = reloc.virtual_address as usize;
+
+                // Determine write size for this relocation type
+                let write_size = if coff.is_x64 {
+                    match reloc.reloc_type {
+                        IMAGE_REL_AMD64_ADDR64 => 8usize,
+                        IMAGE_REL_AMD64_ADDR32NB
+                        | IMAGE_REL_AMD64_REL32
+                        | IMAGE_REL_AMD64_REL32_1
+                        | IMAGE_REL_AMD64_REL32_2
+                        | IMAGE_REL_AMD64_REL32_3
+                        | IMAGE_REL_AMD64_REL32_4
+                        | IMAGE_REL_AMD64_REL32_5 => 4usize,
+                        _ => 0usize,
+                    }
+                } else {
+                    match reloc.reloc_type {
+                        IMAGE_REL_I386_DIR32 | IMAGE_REL_I386_REL32 => 4usize,
+                        _ => 0usize,
+                    }
+                };
+
+                // BOUNDS CHECK: verify patch_offset + write_size within section
+                if write_size == 0 {
+                    let rt = reloc.reloc_type;
+                    debug!("[BOF] Unsupported relocation type: 0x{:04X} - skipping", rt);
+                    continue;
+                }
+                if patch_offset.checked_add(write_size).is_none_or(|end| end > section_size) {
+                    warn!("[BOF] Relocation at offset 0x{:X} + {} exceeds section {} bounds (0x{:X}) - skipping",
+                          patch_offset, write_size, sec_idx, section_size);
+                    continue;
+                }
+
+                let patch_addr = unsafe { section_base.add(patch_offset) };
+
                 unsafe {
                     if coff.is_x64 {
                         match reloc.reloc_type {
@@ -911,10 +953,7 @@ impl BofEngine {
                                 let rva = sym_addr as i64 - (patch_addr as i64 + 6);
                                 *(patch_addr as *mut i32) = rva as i32;
                             }
-                            _ => {
-                                let rt = reloc.reloc_type;
-                                debug!("[BOF] Unsupported AMD64 relocation type: 0x{:04X}", rt);
-                            }
+                            _ => {} // Already filtered above
                         }
                     } else {
                         match reloc.reloc_type {
@@ -925,10 +964,7 @@ impl BofEngine {
                                 let rva = sym_addr as i32 - (patch_addr as i32 + 4);
                                 *(patch_addr as *mut i32) = rva;
                             }
-                            _ => {
-                                let rt = reloc.reloc_type;
-                                debug!("[BOF] Unsupported i386 relocation type: 0x{:04X}", rt);
-                            }
+                            _ => {} // Already filtered above
                         }
                     }
                 }
@@ -1009,7 +1045,7 @@ impl BofEngine {
                 .position(|&b| b == 0)
                 .unwrap_or(crash_ctx.error_msg.len());
             let crash_msg = String::from_utf8_lossy(&crash_ctx.error_msg[..msg_len]);
-            error!("[BOF] ⚠️ {} (exception 0x{:08X})", crash_msg, crash_ctx.exception_code);
+            error!("[BOF] ️ {} (exception 0x{:08X})", crash_msg, crash_ctx.exception_code);
 
             // Free section memory before returning error
             for base in &section_bases {
