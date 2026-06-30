@@ -79,4 +79,4 @@ SECURITY_AUDIT_REPORT.md
 skills-lock.json
 .agents/*
 .agents
-src/privesc/driver
+src/privesc/driversecrets.conf

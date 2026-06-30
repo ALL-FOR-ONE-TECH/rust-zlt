@@ -12,7 +12,6 @@
 //! 5. **Return URL or error** — no empty-string sentinel.
 
 use crate::core::config::Config;
-use crate::security::encryption::aa27;
 use log::{info, error, warn};
 use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
@@ -39,11 +38,10 @@ async fn get_or_create_session() -> Result<ngrok::Session, String> {
 
     // Slow path: create new session
     let config = Config::new();
-    let auth_token = aa27(config.na.clone());
 
     info!("[ngrok] Creating session (TLS handshake)");
     let session = ngrok::Session::builder()
-        .authtoken(&auth_token)
+        .authtoken(&config.na)
         .connect()
         .await
         .map_err(|e| format!("Session connect failed: {}", e))?;

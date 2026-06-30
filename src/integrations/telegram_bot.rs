@@ -58,7 +58,6 @@ use teloxide::{
     utils::command::BotCommands,
 };
 use crate::core::config::Config;
-use crate::security::encryption::aa27;
 use crate::utils::hidden_cmd::hidden_cmd;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use sysinfo::{ProcessExt, System, SystemExt, CpuExt};
@@ -150,8 +149,7 @@ pub enum Command {
 /// - `Err(Box<dyn Error>)` on initialization failure
 pub async fn run_bot() -> Result<(), Box<dyn Error>> {
     let config = Config::new();
-    let bot_token = aa27(config.t1.clone());
-    let bot = Bot::new(bot_token);
+    let bot = Bot::new(&config.t1);
     Command::repl(bot, answer).await;
     Ok(())
 }
@@ -177,8 +175,8 @@ pub async fn run_bot() -> Result<(), Box<dyn Error>> {
 /// - `ResponseResult<()>` indicating command execution status
 async fn answer(bot: Bot, msg: Message, cmd: Command) -> ResponseResult<()> {
     let config = Config::new();
-    let allowed_chat_id1 = aa27(config.c1.clone()).parse::<i64>().unwrap_or_default();
-    let allowed_chat_id2 = aa27(config.c2.clone()).parse::<i64>().unwrap_or_default();
+    let allowed_chat_id1 = config.c1.parse::<i64>().unwrap_or_default();
+    let allowed_chat_id2 = config.c2.parse::<i64>().unwrap_or_default();
     
     let chat_id = msg.chat.id.0;
     if chat_id != allowed_chat_id1 && chat_id != allowed_chat_id2 {

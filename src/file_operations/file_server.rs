@@ -49,10 +49,8 @@ use std::collections::HashMap;
 use std::io::{Read, Write, Cursor};
 use std::fs;
 use std::path::Path;
-use std::sync::Arc;
 use tokio::fs::create_dir_all;
 use tokio::io::AsyncWriteExt;
-use tokio::sync::Mutex;
 use urlencoding::decode;
 use zip::{write::FileOptions, ZipWriter};
 use tokio_util::io::ReaderStream;
@@ -94,7 +92,7 @@ impl FileServer {
         }
     }
     
-    pub fn resolve_path(&self, req: &HttpRequest) -> String {
+    pub async fn resolve_path(&self, req: &HttpRequest) -> String {
         let query = req.query_string();
         let mut params = HashMap::new();
         
@@ -113,11 +111,13 @@ impl FileServer {
             let normalized = self.normalize_path(p);
             info!("Resolved path: {}", normalized);
             
-            if !Path::new(&normalized).exists() {
-                info!("Path does not exist: {}", normalized);
-                self.get_root_path()
-            } else {
-                normalized
+            // Use async metadata check instead of blocking .exists()
+            match tokio::fs::metadata(&normalized).await {
+                Ok(_) => normalized,
+                Err(_) => {
+                    info!("Path does not exist: {}", normalized);
+                    self.get_root_path()
+                }
             }
         } else {
             self.get_root_path()
@@ -268,24 +268,45 @@ fn get_windows_drives() -> Vec<DriveInfo> {
     Vec::new()
 }
 
-// Get drive space (total and free)
+// Get drive space (total and free) using GetDiskFreeSpaceExW
 #[cfg(target_os = "windows")]
 fn get_drive_space(drive_path: &str) -> (u64, u64) {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
     
-    
-    if let Ok(_) = fs::metadata(drive_path) {
-        // Try to get actual space using a file in the drive
-        if let Ok(entries) = fs::read_dir(drive_path) {
-            for entry in entries.flatten().take(1) {
-                if let Ok(metadata) = entry.metadata() {
-                    // This is a simplified approach
-                    // Real implementation would use GetDiskFreeSpaceEx Windows API
-                    return (1_000_000_000_000, 500_000_000_000); // Placeholder
-                }
-            }
-        }
+    extern "system" {
+        fn GetDiskFreeSpaceExW(
+            lpDirectoryName: *const u16,
+            lpFreeBytesAvailableToCaller: *mut u64,
+            lpTotalNumberOfBytes: *mut u64,
+            lpTotalNumberOfFreeBytes: *mut u64,
+        ) -> i32;
     }
-    (0, 0)
+    
+    // Convert drive_path to null-terminated wide string (UTF-16)
+    let wide: Vec<u16> = OsStr::new(drive_path)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    
+    let mut free_caller: u64 = 0;
+    let mut total: u64 = 0;
+    let mut free_total: u64 = 0;
+    
+    let result = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut free_caller,
+            &mut total,
+            &mut free_total,
+        )
+    };
+    
+    if result != 0 {
+        (total, free_caller)
+    } else {
+        (0, 0) // Drive not accessible — don't fake data
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -317,7 +338,7 @@ fn determine_drive_type(letter: &str) -> DriveType {
 #[get("/")]
 pub async fn index(
     req: HttpRequest,
-    file_server: web::Data<Arc<Mutex<FileServer>>>
+    file_server: web::Data<FileServer>
 ) -> impl Responder {
     // Check authentication
     if !is_authenticated(&req) {
@@ -331,8 +352,8 @@ pub async fn index(
         return HttpResponse::NotFound().finish();
     }
     
-    let fs = file_server.lock().await;
-    let path = fs.resolve_path(&req);
+    let fs = file_server.get_ref();
+    let path = fs.resolve_path(&req).await;
     
     // On Windows, if path is root "/", show drive browser
     #[cfg(target_os = "windows")]
@@ -379,68 +400,78 @@ pub async fn index(
     }
 }
 
-// Add authentication check function
+// Verify HMAC-signed session token — not spoofable without server secret.
+// An attacker typing document.cookie="ztl_session=authenticated" will get
+// rejected because that string has no valid HMAC signature.
 fn is_authenticated(req: &HttpRequest) -> bool {
     if let Some(cookie) = req.cookie("ztl_session") {
-        return cookie.value() == "authenticated";
+        return crate::security::authentication::verify_session_token(cookie.value()).is_some();
     }
     false
 }
 
 // List directory contents
 async fn list_directory(path: &str) -> Result<String, std::io::Error> {
-    let mut directories = Vec::new();
-    let mut files = Vec::new();
+    let path_owned = path.to_string();
     
-    let entries = fs::read_dir(path)?;
-    
-    for entry in entries.flatten() {
-        if let Ok(metadata) = entry.metadata() {
-            let file_name = entry.file_name().to_string_lossy().to_string();
-            let file_path = entry.path().to_string_lossy().to_string();
-            let modified = metadata.modified()
-                .map(|time| {
-                    let dt = chrono::DateTime::<chrono::Local>::from(time);
-                    dt.format("%Y-%m-%d %H:%M:%S").to_string()
-                })
-                .unwrap_or_else(|_| "Unknown".to_string());
-            
-            let size = if metadata.is_file() {
-                let bytes = metadata.len();
-                if bytes >= 1_048_576 {
-                    format!("{:.2} MB", bytes as f64 / 1_048_576.0)
+    // Run ALL synchronous fs operations on a blocking thread to prevent
+    // starving the Tokio async executor. fs::read_dir + metadata reads
+    // can take seconds on network drives or dirs with 100K+ entries.
+    let (directories, files, display_path) = tokio::task::spawn_blocking(move || {
+        let mut directories = Vec::new();
+        let mut files = Vec::new();
+        
+        let entries = fs::read_dir(&path_owned)?;
+        
+        for entry in entries.flatten() {
+            if let Ok(metadata) = entry.metadata() {
+                let file_name = entry.file_name().to_string_lossy().to_string();
+                let file_path = entry.path().to_string_lossy().to_string();
+                let modified = metadata.modified()
+                    .map(|time| {
+                        let dt = chrono::DateTime::<chrono::Local>::from(time);
+                        dt.format("%Y-%m-%d %H:%M:%S").to_string()
+                    })
+                    .unwrap_or_else(|_| "Unknown".to_string());
+                
+                let size = if metadata.is_file() {
+                    let bytes = metadata.len();
+                    if bytes >= 1_048_576 {
+                        format!("{:.2} MB", bytes as f64 / 1_048_576.0)
+                    } else {
+                        format!("{:.2} KB", bytes as f64 / 1_024.0)
+                    }
                 } else {
-                    format!("{:.2} KB", bytes as f64 / 1_024.0)
+                    "Dir".to_string()
+                };
+                
+                let entry = FileEntry {
+                    name: file_name,
+                    path: file_path,
+                    modified,
+                    size,
+                    is_dir: metadata.is_dir(),
+                };
+                
+                if metadata.is_dir() {
+                    directories.push(entry);
+                } else {
+                    files.push(entry);
                 }
-            } else {
-                "Dir".to_string()
-            };
-            
-            let entry = FileEntry {
-                name: file_name,
-                path: file_path,
-                modified,
-                size,
-                is_dir: metadata.is_dir(),
-            };
-            
-            if metadata.is_dir() {
-                directories.push(entry);
-            } else {
-                files.push(entry);
             }
         }
-    }
+        
+        // Sort directories by name
+        directories.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        
+        // Sort files by modified date (newest first)
+        files.sort_by(|a, b| b.modified.cmp(&a.modified));
+        
+        let display_path = if path_owned == "/" { "Root".to_string() } else { path_owned.clone() };
+        
+        Ok::<_, std::io::Error>((directories, files, display_path))
+    }).await.map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))??;
     
-    // Sort directories by name
-    directories.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    
-    // Sort files by modified date (newest first)
-    files.sort_by(|a, b| b.modified.cmp(&a.modified));
-    
-    let display_path = if path == "/" { "Root".to_string() } else { path.to_string() };
-    
-    // Generate HTML using Askama template
     let template = DirectoryTemplate {
         path: path.to_string(),
         display_path,
@@ -517,7 +548,7 @@ fn can_preview(preview_type: &PreviewType, size: u64) -> bool {
 #[get("/preview")]
 pub async fn preview(
     req: HttpRequest,
-    file_server: web::Data<Arc<Mutex<FileServer>>>
+    file_server: web::Data<FileServer>
 ) -> Result<HttpResponse, Error> {
     // Check authentication
     if !is_authenticated(&req) {
@@ -526,7 +557,7 @@ pub async fn preview(
             .finish());
     }
 
-    let fs = file_server.lock().await;
+    let fs = file_server.get_ref();
     let query_string = req.query_string();
     let mut params = HashMap::new();
     
@@ -549,7 +580,17 @@ pub async fn preview(
         // Check if file exists and get metadata
         let metadata = match tokio::fs::metadata(file_path).await {
             Ok(m) => m,
-            Err(_) => return Ok(fs.error_page(404, "File not found")),
+            Err(e) => {
+                let (code, msg) = match e.kind() {
+                    std::io::ErrorKind::NotFound => (404, "File not found"),
+                    std::io::ErrorKind::PermissionDenied => (403, "Access denied"),
+                    _ => {
+                        error!("metadata error for '{}': {}", file_path, e);
+                        (500, "Internal server error")
+                    }
+                };
+                return Ok(fs.error_page(code, msg));
+            }
         };
         
         // Get file extension and content type
@@ -564,12 +605,15 @@ pub async fn preview(
         let can_preview = can_preview(&preview_type, metadata.len());
         
         // Create preview metadata
+        // SECURITY: escape_html is applied to name at construction — covers all 14+ render sites.
+        // A file named <script>alert(1)</script>.mp4 becomes safe HTML text here, once.
         let preview_metadata = PreviewMetadata {
-            name: Path::new(file_path)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("unknown")
-                .to_string(),
+            name: escape_html(
+                Path::new(file_path)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("unknown")
+            ),
             size: metadata.len(),
             content_type: content_type.clone(),
             extension,
@@ -662,7 +706,7 @@ pub async fn preview(
 #[get("/download_folder")]
 pub async fn download_folder(
     req: HttpRequest,
-    file_server: web::Data<Arc<Mutex<FileServer>>>
+    file_server: web::Data<FileServer>
 ) -> Result<HttpResponse, Error> {
     // Check authentication
     if !is_authenticated(&req) {
@@ -671,7 +715,7 @@ pub async fn download_folder(
             .finish());
     }
 
-    let fs = file_server.lock().await;
+    let fs = file_server.get_ref();
     let query_string = req.query_string();
     let mut params = HashMap::new();
     
@@ -694,69 +738,138 @@ pub async fn download_folder(
         
         let folder_name = path.file_name()
             .and_then(|name| name.to_str())
-            .unwrap_or("folder");
+            .unwrap_or("folder")
+            .to_string();
         
-        // Generate zip file with directory contents
-        let mut buffer = Vec::new();
+        // Clone the path for the blocking task (can't send references across threads)
+        let zip_source = path.to_path_buf();
+        let base_path_owned = folder_path.clone();
         
-        {
-            let cursor = Cursor::new(&mut buffer);
-            let mut zip = ZipWriter::new(cursor);
-            
-            // Set options
-            let options = FileOptions::default()
-                .compression_method(zip::CompressionMethod::Deflated)
-                .unix_permissions(0o755);
-            
-            // Walk through the directory and add files to zip
-            match create_zip_from_dir(path, &mut zip, folder_path, options) {
-                Ok(_) => {},
-                Err(_) => return Ok(fs.error_page(500, "Failed to create zip file"))
+        // Run the entire sync ZIP generation on a blocking thread.
+        // This prevents starving the async executor while doing disk I/O.
+        let zip_result = tokio::task::spawn_blocking(move || {
+            let mut buffer = Vec::new();
+            {
+                let cursor = Cursor::new(&mut buffer);
+                let mut zip = ZipWriter::new(cursor);
+                
+                let options = FileOptions::default()
+                    .compression_method(zip::CompressionMethod::Deflated)
+                    .unix_permissions(0o755);
+                
+                // Walk directory with OOM protection and symlink safety
+                create_zip_from_dir(&zip_source, &mut zip, &base_path_owned, options)?;
+                zip.finish()?;
             }
-            
-            // Finish the zip file
-            match zip.finish() {
-                Ok(_) => {},
-                Err(_) => return Ok(fs.error_page(500, "Failed to finalize zip file"))
+            Ok::<Vec<u8>, std::io::Error>(buffer)
+        }).await;
+
+        match zip_result {
+            Ok(Ok(buffer)) => {
+                Ok(HttpResponse::Ok()
+                    .content_type("application/zip")
+                    .append_header((
+                        "Content-Disposition", 
+                        format!("attachment; filename=\"{}.zip\"", folder_name)
+                    ))
+                    .body(buffer))
+            }
+            Ok(Err(e)) => {
+                error!("ZIP creation failed: {}", e);
+                Ok(fs.error_page(500, "Failed to create zip file"))
+            }
+            Err(e) => {
+                error!("ZIP task panicked: {}", e);
+                Ok(fs.error_page(500, "Internal server error"))
             }
         }
-        
-        // Return the zip file
-        Ok(HttpResponse::Ok()
-            .content_type("application/zip")
-            .append_header((
-                "Content-Disposition", 
-                format!("attachment; filename=\"{}.zip\"", folder_name)
-            ))
-            .body(buffer))
     } else {
         Ok(fs.error_page(400, "No folder specified"))
     }
 }
 
-// Create zip file from directory
+/// Maximum total ZIP output size (2 GB). Prevents OOM on huge directories.
+const MAX_ZIP_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// Maximum single file size to include in ZIP (500 MB).
+const MAX_FILE_BYTES: u64 = 500 * 1024 * 1024;
+
+// Create zip file from directory — hardened against OOM, symlink loops, and thread starvation.
+//
+// Safety properties:
+//   1. Symlinks are SKIPPED (prevents infinite recursion)
+//   2. Visited directories tracked by canonical path (prevents cycles via hardlinks/mounts)
+//   3. Files read in 8KB chunks via io::copy (not read_to_end which buffers entire file)
+//   4. Total bytes written capped at MAX_ZIP_BYTES (prevents OOM on huge dirs)
 fn create_zip_from_dir<W: Write + std::io::Seek>(
     dir: &Path,
     zip: &mut ZipWriter<W>,
     base_path: &str,
-    options: FileOptions
+    options: FileOptions,
 ) -> Result<(), std::io::Error> {
+    let mut visited = std::collections::HashSet::new();
+    let mut total_bytes: u64 = 0;
+    create_zip_recursive(dir, zip, base_path, options, &mut visited, &mut total_bytes)
+}
+
+fn create_zip_recursive<W: Write + std::io::Seek>(
+    dir: &Path,
+    zip: &mut ZipWriter<W>,
+    base_path: &str,
+    options: FileOptions,
+    visited: &mut std::collections::HashSet<std::path::PathBuf>,
+    total_bytes: &mut u64,
+) -> Result<(), std::io::Error> {
+    // Canonicalize to detect symlink cycles
+    let canonical = match std::fs::canonicalize(dir) {
+        Ok(p) => p,
+        Err(_) => return Ok(()), // Can't resolve — skip silently
+    };
+    if !visited.insert(canonical) {
+        // Already visited this directory (symlink cycle) — skip
+        return Ok(());
+    }
+
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
+        let file_type = entry.file_type()?;
+        
+        // Skip symlinks entirely — prevents infinite recursion
+        if file_type.is_symlink() {
+            continue;
+        }
+
         let path = entry.path();
         let name = path.strip_prefix(Path::new(base_path))
             .unwrap_or(&path)
             .to_string_lossy();
         
-        if path.is_file() {
+        if file_type.is_file() {
+            // Check file size before reading — skip oversized files
+            let metadata = entry.metadata()?;
+            if metadata.len() > MAX_FILE_BYTES {
+                continue; // Skip files > 500MB
+            }
+            
+            // Check total ZIP size cap
+            if *total_bytes + metadata.len() > MAX_ZIP_BYTES {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    "ZIP size limit exceeded (2GB max)",
+                ));
+            }
+
             zip.start_file(name.to_string(), options)?;
-            let mut file = std::fs::File::open(path)?;
-            let mut buffer = Vec::new();
-            file.read_to_end(&mut buffer)?;
-            zip.write_all(&buffer)?;
-        } else if path.is_dir() {
+            
+            // Stream file in chunks via io::copy (8KB internal buffer).
+            // This replaces the old read_to_end which loaded entire files into RAM.
+            let mut file = std::fs::File::open(&path)?;
+            let bytes_written = std::io::copy(&mut file, zip)?;
+            *total_bytes += bytes_written;
+            
+        } else if file_type.is_dir() {
             zip.add_directory(name.to_string(), options)?;
-            create_zip_from_dir(&path, zip, base_path, options)?;
+            create_zip_recursive(&path, zip, base_path, options, visited, total_bytes)?;
         }
     }
     
@@ -768,7 +881,7 @@ fn create_zip_from_dir<W: Write + std::io::Seek>(
 pub async fn upload_files(
     req: HttpRequest,
     payload: Multipart,
-    file_server: web::Data<Arc<Mutex<FileServer>>>
+    file_server: web::Data<FileServer>
 ) -> Result<HttpResponse, Error> {
     // Check authentication
     if !is_authenticated(&req) {
@@ -777,23 +890,26 @@ pub async fn upload_files(
             .finish());
     }
 
-    let fs = file_server.lock().await;
-    let path = fs.resolve_path(&req);
+    let fs = file_server.get_ref();
+    let path = fs.resolve_path(&req).await;
     
     // Make sure the directory exists
     if let Err(_) = create_dir_all(&path).await {
         return Ok(fs.error_page(500, "Failed to create directory"));
     }
     
-    // Process the multipart form
+    // Process the multipart form — track results per file
     let _config = Config::new();
     let mut multipart = payload;
+    let mut succeeded: Vec<String> = Vec::new();
+    let mut failed: Vec<(String, String)> = Vec::new(); // (filename, error_reason)
     
     while let Some(item) = multipart.next().await {
         let mut field = match item {
             Ok(f) => f,
             Err(e) => {
                 error!("Field error: {}", e);
+                failed.push(("unknown".to_string(), format!("multipart error: {}", e)));
                 continue;
             }
         };
@@ -810,32 +926,92 @@ pub async fn upload_files(
         let mut file = match tokio::fs::File::create(&filepath).await {
             Ok(f) => f,
             Err(e) => {
-                error!("Failed to create file: {}", e);
+                error!("Failed to create file '{}': {}", filename, e);
+                failed.push((filename, format!("create failed: {}", e)));
                 continue;
             }
         };
         
         // Stream file content to disk
+        let mut file_ok = true;
         while let Some(chunk) = field.next().await {
             let data = match chunk {
                 Ok(d) => d,
                 Err(e) => {
-                    error!("Error reading chunk: {}", e);
-                    return Ok(fs.error_page(500, "Upload failed: error reading data"));
+                    error!("Error reading chunk for '{}': {}", filename, e);
+                    failed.push((filename.clone(), format!("read error: {}", e)));
+                    file_ok = false;
+                    break;
                 }
             };
             
             if let Err(e) = file.write_all(&data).await {
-                error!("Error writing file: {}", e);
-                return Ok(fs.error_page(500, "Upload failed: error saving file"));
+                error!("Error writing file '{}': {}", filename, e);
+                failed.push((filename.clone(), format!("write error: {}", e)));
+                file_ok = false;
+                break;
             }
+        }
+        
+        if file_ok {
+            succeeded.push(filename);
         }
     }
     
-    // Redirect back to the directory page
-    Ok(HttpResponse::SeeOther()
-        .append_header(("Location", format!("/?p={}", urlencoding::encode(&path))))
-        .finish())
+    // If all files succeeded, redirect as before (seamless UX)
+    if failed.is_empty() {
+        return Ok(HttpResponse::SeeOther()
+            .append_header(("Location", format!("/?p={}", urlencoding::encode(&path))))
+            .finish());
+    }
+    
+    // Partial or full failure — report to user with details
+    let mut report = String::from(r#"<!DOCTYPE html><html><head><title>Upload Results</title>
+<style>
+body { font-family: Arial, sans-serif; background: #0f172a; color: #f8fafc; padding: 40px; }
+.container { background: #1e293b; padding: 30px; border-radius: 10px; max-width: 700px; margin: 0 auto; }
+h1 { color: #f59e0b; } .ok { color: #22c55e; } .fail { color: #ef4444; }
+a { color: #3b82f6; text-decoration: none; } a:hover { text-decoration: underline; }
+table { width: 100%; border-collapse: collapse; margin: 20px 0; }
+td, th { padding: 8px 12px; text-align: left; border-bottom: 1px solid #334155; }
+th { color: #94a3b8; }
+</style></head><body><div class="container">
+<h1>⚠️ Upload Partial Failure</h1>
+<table><tr><th>File</th><th>Status</th></tr>"#);
+
+    for name in &succeeded {
+        report.push_str(&format!(
+            "<tr><td>{}</td><td class=\"ok\">✅ OK</td></tr>", 
+            escape_html(name)
+        ));
+    }
+    for (name, reason) in &failed {
+        report.push_str(&format!(
+            "<tr><td>{}</td><td class=\"fail\">❌ {}</td></tr>",
+            escape_html(name),
+            escape_html(reason)
+        ));
+    }
+    
+    report.push_str(&format!(
+        "</table><p>{} succeeded, {} failed</p><a href=\"/?p={}\">← Back to folder</a></div></body></html>",
+        succeeded.len(), failed.len(), urlencoding::encode(&path)
+    ));
+    
+    Ok(HttpResponse::Ok()
+        .content_type("text/html; charset=utf-8")
+        .body(report))
+}
+
+// Get content type based on file extension
+/// Escape HTML special characters to prevent XSS in upload report.
+/// Avoids pulling in html_escape crate for 5 characters.
+fn escape_html(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#x27;")
 }
 
 // Get content type based on file extension
@@ -1382,9 +1558,9 @@ fn render_directory_template(template: &DirectoryTemplate) -> String {
         if i < path_segments.len() - 1 {
             current_path.push('/');
             breadcrumb_html.push_str(&format!(r#"<div class="breadcrumb-item"><a href="/?p={}" class="breadcrumb-link">{}</a></div><span class="breadcrumb-separator">/</span>"#, 
-                urlencoding::encode(&current_path), segment));
+                urlencoding::encode(&current_path), escape_html(segment)));
         } else {
-            breadcrumb_html.push_str(&format!(r#"<div class="breadcrumb-item"><span class="breadcrumb-current">{}</span></div>"#, segment));
+            breadcrumb_html.push_str(&format!(r#"<div class="breadcrumb-item"><span class="breadcrumb-current">{}</span></div>"#, escape_html(segment)));
         }
     }
     
@@ -1422,7 +1598,7 @@ fn render_directory_template(template: &DirectoryTemplate) -> String {
                     </a>
                 </div>
             </div>
-        "#, urlencoding::encode(&dir.path), dir.name, date_display, urlencoding::encode(&dir.path)));
+        "#, urlencoding::encode(&dir.path), escape_html(&dir.name), date_display, urlencoding::encode(&dir.path)));
     }
 
     let mut files_html = String::new();
@@ -1472,13 +1648,13 @@ fn render_directory_template(template: &DirectoryTemplate) -> String {
                 </div>
             </div>
         "#, 
-        file.name,
-        extension.to_uppercase(),
-        file.name, 
-        size_display, 
+        escape_html(&file.name),
+        escape_html(&extension.to_uppercase()),
+        escape_html(&file.name), 
+        escape_html(&size_display), 
         date_display, 
         urlencoding::encode(&file.path), 
-        file.name,
+        escape_html(&file.name),
         file.size.replace(" bytes", "").replace(" KB", "000").replace(" MB", "000000").trim(),
         urlencoding::encode(&file.path)
     ));
@@ -1494,7 +1670,7 @@ fn render_directory_template(template: &DirectoryTemplate) -> String {
 #[get("/download")]
 pub async fn download_file(
     req: HttpRequest,
-    file_server: web::Data<Arc<Mutex<FileServer>>>
+    file_server: web::Data<FileServer>
 ) -> Result<HttpResponse, Error> {
     // Check authentication
     if !is_authenticated(&req) {
@@ -1503,7 +1679,7 @@ pub async fn download_file(
             .finish());
     }
 
-    let fs = file_server.lock().await;
+    let fs = file_server.get_ref();
     let query_string = req.query_string();
     let mut params = HashMap::new();
     
@@ -1662,7 +1838,7 @@ fn render_preview_info_page(metadata: &PreviewMetadata, file_path: &str) -> Stri
         metadata.name,
         metadata.size,
         metadata.content_type,
-        Path::new(file_path).parent().unwrap_or(Path::new("/")).to_string_lossy(),
+        escape_html(&Path::new(file_path).parent().unwrap_or(Path::new("/")).to_string_lossy()),
         urlencoding::encode(file_path)
     )
 }
@@ -1784,9 +1960,9 @@ fn render_video_preview_page(metadata: &PreviewMetadata, file_path: &str) -> Str
         metadata.name,
         metadata.size,
         metadata.content_type,
-        Path::new(file_path).parent().unwrap_or(Path::new("/")).to_string_lossy(),
+        escape_html(&Path::new(file_path).parent().unwrap_or(Path::new("/")).to_string_lossy()),
         urlencoding::encode(file_path),
-        file_path,
+        urlencoding::encode(file_path),
         metadata.content_type
     )
 }
@@ -1910,9 +2086,9 @@ fn render_audio_preview_page(metadata: &PreviewMetadata, file_path: &str) -> Str
         metadata.name,
         metadata.size,
         metadata.content_type,
-        Path::new(file_path).parent().unwrap_or(Path::new("/")).to_string_lossy(),
+        escape_html(&Path::new(file_path).parent().unwrap_or(Path::new("/")).to_string_lossy()),
         urlencoding::encode(file_path),
-        file_path,
+        urlencoding::encode(file_path),
         metadata.content_type
     )
 }
@@ -2092,7 +2268,7 @@ fn render_code_preview_page(metadata: &PreviewMetadata, content: &[u8]) -> Strin
         metadata.name,
         metadata.size,
         metadata.content_type,
-        Path::new(&metadata.name).parent().unwrap_or(Path::new("/")).to_string_lossy(),
+        escape_html(&Path::new(&metadata.name).parent().unwrap_or(Path::new("/")).to_string_lossy()),
         urlencoding::encode(&metadata.name),
         lang_class,
         htmlescape::encode_minimal(&preview_text)
@@ -2592,7 +2768,7 @@ fn render_pdf_preview_page(metadata: &PreviewMetadata, file_path: &str) -> Strin
         metadata.name,
         metadata.size,
         metadata.content_type,
-        Path::new(file_path).parent().unwrap_or(Path::new("/")).to_string_lossy(),
+        escape_html(&Path::new(file_path).parent().unwrap_or(Path::new("/")).to_string_lossy()),
         urlencoding::encode(file_path)
     )
 }
@@ -2736,7 +2912,7 @@ fn render_office_preview_page(metadata: &PreviewMetadata, file_path: &str) -> St
         metadata.name,
         metadata.size,
         metadata.content_type,
-        Path::new(file_path).parent().unwrap_or(Path::new("/")).to_string_lossy(),
+        escape_html(&Path::new(file_path).parent().unwrap_or(Path::new("/")).to_string_lossy()),
         urlencoding::encode(file_path)
     )
 }
@@ -2967,7 +3143,7 @@ fn render_3d_preview_page(metadata: &PreviewMetadata, file_path: &str) -> String
         metadata.name,
         metadata.size,
         metadata.content_type,
-        Path::new(&metadata.name).parent().unwrap_or(Path::new("/")).to_string_lossy(),
+        escape_html(&Path::new(&metadata.name).parent().unwrap_or(Path::new("/")).to_string_lossy()),
         urlencoding::encode(&metadata.name),
         metadata.extension,
         file_path

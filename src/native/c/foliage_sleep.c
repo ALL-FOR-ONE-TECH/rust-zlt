@@ -219,24 +219,65 @@ static int locate_text_section(void) {
 
     IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
 
-    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++, sec++) {
-        /* Match ".text" (8-byte name field, may not be null-terminated) */
-        if (sec->Name[0] == '.' && sec->Name[1] == 't' &&
-            sec->Name[2] == 'e' && sec->Name[3] == 'x' &&
-            sec->Name[4] == 't') {
+    /*
+     * CHARACTERISTICS-BASED SECTION SEARCH  (replaces name-based ".text" check)
+     *
+     * WHY THE OLD CHECK BROKE:
+     *   The PE spec allows the Name field (8 bytes) to contain a '/' followed
+     *   by a decimal string-table offset when the section name is > 8 chars
+     *   (e.g. ".text.startup" → "/42").  When COM APIs (IShellLinkW) and
+     *   obfstr! were added, MinGW's linker reorganised the PE and began using
+     *   these string-table offsets.  sec->Name[0] == '/' != '.' → no match.
+     *
+     * FIX: Check Characteristics flags, which the PE loader MUST set correctly
+     *   regardless of the name or linker version:
+     *     IMAGE_SCN_CNT_CODE    (0x00000020) — section contains executable code
+     *     IMAGE_SCN_MEM_EXECUTE (0x20000000) — section is executable in memory
+     *
+     * LARGEST-SECTION POLICY:
+     *   After adding COM linkage the linker may produce several small CODE+EXEC
+     *   sections (e.g. .tram, import stubs).  We want the main code body.
+     *   Solution: walk all sections, track the one with the greatest usable
+     *   size, pick it at the end.  This is O(N) with one extra pass — trivial.
+     */
+    #define CODE_EXEC_FLAGS  (0x00000020u | 0x20000000u)   /* CNT_CODE | MEM_EXECUTE */
 
-            /* Use VirtualSize (actual live size) not SizeOfRawData
-             * (SizeOfRawData is file-alignment padded — can be larger).
-             * Encrypting padding bytes past VirtualSize is safe, but using
-             * VirtualSize is the correct semantic match. */
-            DWORD vsz = sec->Misc.VirtualSize;
-            DWORD rsz = sec->SizeOfRawData;
-            g_foliage.text_start = base + sec->VirtualAddress;
-            g_foliage.text_size  = (vsz > 0 && vsz < rsz) ? vsz : rsz;
-            return 1;
+    IMAGE_SECTION_HEADER *best     = NULL;
+    DWORD                 best_sz  = 0;
+
+    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++, sec++) {
+
+        /* Skip sections that are not executable code */
+        if ((sec->Characteristics & CODE_EXEC_FLAGS) != CODE_EXEC_FLAGS)
+            continue;
+
+        /* Skip the .tram trampoline section (it is intentionally tiny and
+         * must stay RX at all times — encrypting it would crash us). */
+        if (sec->Name[0] == '.' && sec->Name[1] == 't' &&
+            sec->Name[2] == 'r' && sec->Name[3] == 'a' &&
+            sec->Name[4] == 'm')
+            continue;
+
+        /* Compute usable byte count: prefer VirtualSize (live), fall back
+         * to SizeOfRawData (file-padded).  A zero VirtualSize means the
+         * linker didn't fill it in — use SizeOfRawData in that case. */
+        DWORD vsz = sec->Misc.VirtualSize;
+        DWORD rsz = sec->SizeOfRawData;
+        DWORD sz  = (vsz > 0 && vsz < rsz) ? vsz : rsz;
+
+        if (sz > best_sz) {
+            best    = sec;
+            best_sz = sz;
         }
     }
-    return 0;
+
+    if (!best || best_sz == 0) return 0;
+
+    g_foliage.text_start = base + best->VirtualAddress;
+    g_foliage.text_size  = best_sz;
+    return 1;
+
+    #undef CODE_EXEC_FLAGS
 }
 
 static void generate_key(unsigned char key[16]) {
