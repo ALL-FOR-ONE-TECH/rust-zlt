@@ -356,6 +356,14 @@ extern "C" {
     ) -> i32;
     
     fn direct_NtClose(handle: *mut std::ffi::c_void) -> i32;
+
+    /// NtLoadDriver — loads a kernel driver via NT registry path.
+    /// arg: pointer to UNICODE_STRING containing \Registry\Machine\...\Services\<name>
+    fn direct_NtLoadDriver(driver_service_name: *const std::ffi::c_void) -> i32;
+
+    /// NtUnloadDriver — unloads a kernel driver.
+    /// Same argument as NtLoadDriver.
+    fn direct_NtUnloadDriver(driver_service_name: *const std::ffi::c_void) -> i32;
 }
 
 // =============================================================================
@@ -752,6 +760,34 @@ pub mod direct_syscall {
     pub fn close_handle(_handle: *mut std::ffi::c_void) -> Result<(), i32> {
         Err(-1)
     }
+
+    /// Load a kernel driver via NtLoadDriver direct syscall.
+    ///
+    /// # Arguments
+    /// `us` — pointer to a UNICODE_STRING holding the NT registry path:
+    ///   `\Registry\Machine\SYSTEM\CurrentControlSet\Services\<name>`
+    ///
+    /// # Returns
+    /// NTSTATUS (0 = STATUS_SUCCESS, negative = error)
+    #[cfg(target_os = "windows")]
+    pub fn nt_load_driver_direct(us: &winapi::shared::ntdef::UNICODE_STRING) -> i32 {
+        // SAFETY: direct_NtLoadDriver expects a UNICODE_STRING-compatible pointer.
+        // winapi::shared::ntdef::UNICODE_STRING and UNICODE_STRING_BYOVD in C share
+        // the same 3-field layout (Length u16, MaximumLength u16, Buffer *u16).
+        unsafe { direct_NtLoadDriver(us as *const _ as *const std::ffi::c_void) }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn nt_load_driver_direct(_us: &std::ffi::c_void) -> i32 { -1 }
+
+    /// Unload a kernel driver via NtUnloadDriver direct syscall.
+    #[cfg(target_os = "windows")]
+    pub fn zw_unload_driver_direct(us: &winapi::shared::ntdef::UNICODE_STRING) -> i32 {
+        unsafe { direct_NtUnloadDriver(us as *const _ as *const std::ffi::c_void) }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn zw_unload_driver_direct(_us: &std::ffi::c_void) -> i32 { -1 }
 }
 
 

@@ -180,6 +180,8 @@ static SyscallEntry g_syscalls[] = {
     {"NtWaitForSingleObject",     0, 0},
     {"NtDelayExecution",          0, 0},
     {"NtQuerySystemInformation",  0, 0},
+    {"NtLoadDriver",              0, 0},
+    {"NtUnloadDriver",            0, 0},
     {NULL, 0, 0}  /* Terminator */
 };
 
@@ -411,6 +413,35 @@ NTSTATUS direct_NtCreateThreadEx(
         (void*)StackSize,
         (void*)MaximumStackSize,
         AttributeList);
+}
+
+/* ──────────────────────────────────────────────────────────────────
+ * NtLoadDriver / NtUnloadDriver
+ *
+ * Prototype (both):  NTSTATUS Nt*Driver(PUNICODE_STRING DriverServiceName)
+ * That is exactly 1 argument — rcx only.
+ * We use do_syscall_4args with NULL for a2/a3/a4 (ignored by kernel).
+ * ────────────────────────────────────────────────────────────────── */
+typedef struct _UNICODE_STRING_BYOVD {
+    USHORT Length;
+    USHORT MaximumLength;
+    PWSTR  Buffer;
+} UNICODE_STRING_BYOVD;
+
+NTSTATUS direct_NtLoadDriver(UNICODE_STRING_BYOVD* DriverServiceName) {
+    DWORD ssn = get_ssn("NtLoadDriver");
+    if (ssn == 0xFFFFFFFF) return (NTSTATUS)0xC0000001L;
+    return do_syscall_4args(ssn,
+        DriverServiceName,
+        NULL, NULL, NULL);
+}
+
+NTSTATUS direct_NtUnloadDriver(UNICODE_STRING_BYOVD* DriverServiceName) {
+    DWORD ssn = get_ssn("NtUnloadDriver");
+    if (ssn == 0xFFFFFFFF) return (NTSTATUS)0xC0000001L;
+    return do_syscall_4args(ssn,
+        DriverServiceName,
+        NULL, NULL, NULL);
 }
 
 #else

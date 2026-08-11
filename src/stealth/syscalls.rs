@@ -1,118 +1,16 @@
-#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
-//! Direct and Indirect Syscalls Module for ZTL
+//! Hook Detection Module for ZTL
 //!
-//! This module provides direct syscall capabilities to bypass EDR hooks.
-//! EDRs typically hook ntdll.dll functions, but direct syscalls go straight
-//! to the kernel, bypassing all user-mode hooks.
+//! Reports which ntdll.dll functions are hooked by EDR.
+//! Used by the Telegram /syscalls command to show hook status.
 //!
-//! ## Techniques:
-//! 1. **Direct Syscalls**: Call kernel directly using syscall instruction
-//! 2. **Indirect Syscalls**: Jump to syscall instruction in ntdll (cleaner call stack)
-//! 3. **Runtime SSN Resolution**: Dynamically resolve syscall numbers
-//!
-//! ## Usage:
-//! ```rust
-//! use crate::stealth::syscalls;
-//! 
-//! // Allocate memory using direct syscall (bypasses EDR)
-//! syscalls::nt_allocate_virtual_memory(...);
-//! ```
-//!
-//! ## Note:
-//! Requires the `rust_syscalls` crate for syscall macros.
-//!
-//! ## Reference:
-//! Based on: https://github.com/Whitecat18/Rust-for-Malware-Development/tree/main/syscalls
+//! NOTE: Execution wrappers (nt_allocate, nt_write, nt_create_thread) are
+//! intentionally removed — all actual syscalls go through native::direct_syscall
+//! (direct_syscalls.c + syscalls.S) which is more reliable and unhooked.
 
 #![cfg(target_os = "windows")]
 
-use log::{info, debug, error};
+use log::debug;
 
-// Re-export for external use
-
-/// Syscall helper result
-pub type SyscallResult<T> = Result<T, SyscallError>;
-
-/// Syscall error types
-#[derive(Debug, Clone)]
-pub enum SyscallError {
-    /// Syscall returned non-zero status
-    NtStatusError(i32),
-    /// Invalid parameter
-    InvalidParameter(String),
-    /// Memory allocation failed
-    AllocationFailed,
-    /// Write operation failed
-    WriteFailed,
-    /// Thread creation failed
-    ThreadCreationFailed,
-    /// Process operation failed
-    ProcessError(String),
-}
-
-impl std::fmt::Display for SyscallError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NtStatusError(status) => write!(f, "NTSTATUS error: 0x{:X}", status),
-            Self::InvalidParameter(msg) => write!(f, "Invalid parameter: {}", msg),
-            Self::AllocationFailed => write!(f, "Memory allocation failed"),
-            Self::WriteFailed => write!(f, "Memory write failed"),
-            Self::ThreadCreationFailed => write!(f, "Thread creation failed"),
-            Self::ProcessError(msg) => write!(f, "Process error: {}", msg),
-        }
-    }
-}
-
-impl std::error::Error for SyscallError {}
-
-/// Memory protection constants
-pub mod protection {
-    pub const PAGE_NOACCESS: u32 = 0x01;
-    pub const PAGE_READONLY: u32 = 0x02;
-    pub const PAGE_READWRITE: u32 = 0x04;
-    pub const PAGE_EXECUTE: u32 = 0x10;
-    pub const PAGE_EXECUTE_READ: u32 = 0x20;
-    pub const PAGE_EXECUTE_READWRITE: u32 = 0x40;
-}
-
-/// Memory allocation type constants
-pub mod allocation_type {
-    pub const MEM_COMMIT: u32 = 0x1000;
-    pub const MEM_RESERVE: u32 = 0x2000;
-    pub const MEM_RELEASE: u32 = 0x8000;
-    pub const MEM_COMMIT_RESERVE: u32 = 0x3000;
-}
-
-/// Note: Direct syscalls require the `rust_syscalls` crate.
-/// Since it may not be available, we provide wrapper functions
-/// that can be enabled when the crate is added.
-/// 
-/// To enable full syscall support, add to Cargo.toml:
-/// ```toml
-/// [target.'cfg(windows)'.dependencies]
-/// rust_syscalls = "0.1"
-/// ntapi = "0.4"
-/// ```
-
-/// Check if syscalls module is available
-pub fn is_syscalls_available() -> bool {
-    // Check if we can access ntdll
-    #[cfg(target_os = "windows")]
-    {
-        use winapi::um::libloaderapi::GetModuleHandleA;
-        use std::ffi::CString;
-        
-        unsafe {
-            let ntdll = CString::new(obfstr::obfstr!("ntdll.dll").to_string()).unwrap();
-            let handle = GetModuleHandleA(ntdll.as_ptr());
-            !handle.is_null()
-        }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        false
-    }
-}
 
 /// Get syscall number for a function by parsing ntdll
 /// 
@@ -190,29 +88,6 @@ pub fn check_ntdll_hooks() -> Vec<(String, bool)> {
     results
 }
 
-/// Initialize syscalls module
-pub fn init() -> bool {
-    info!("[Syscalls] Initializing direct syscall support...");
-    
-    if !is_syscalls_available() {
-        error!("[Syscalls] ntdll.dll not accessible");
-        return false;
-    }
-    
-    // Check for hooks
-    let hooks = check_ntdll_hooks();
-    let hooked_count = hooks.iter().filter(|(_, hooked)| *hooked).count();
-    
-    if hooked_count > 0 {
-        info!("[Syscalls]  {} ntdll functions appear to be hooked", hooked_count);
-        info!("[Syscalls] Direct syscalls will bypass these hooks");
-    } else {
-        info!("[Syscalls]  No ntdll hooks detected");
-    }
-    
-    info!("[Syscalls] Direct syscall support ready");
-    true
-}
 
 /// Get status of syscall hooks for reporting
 pub fn get_hook_status() -> String {
@@ -326,21 +201,9 @@ mod tests {
 
     #[test]
     fn test_syscalls_available() {
-        // On Windows, this should return true
-        #[cfg(target_os = "windows")]
-        {
-            // This test would need to run on Windows
-        }
-        
         #[cfg(not(target_os = "windows"))]
         {
             assert!(!is_syscalls_available());
         }
-    }
-
-    #[test]
-    fn test_syscall_error_display() {
-        let err = SyscallError::NtStatusError(0xC0000005u32 as i32);
-        assert!(err.to_string().contains("0xC0000005"));
     }
 }

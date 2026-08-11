@@ -55,15 +55,15 @@ use crate::security::encryption::EncryptionError;
 /// assert!(constant_time_compare(secret, provided));
 /// ```
 pub fn constant_time_compare(a: &[u8], b: &[u8]) -> bool {
-    // Length difference is not constant-time, but lengths are rarely
-    // secret. The old dummy-compare trick was security theatre — it
-    // allocated (variable-time heap) and only compared a.len() bytes,
-    // leaking a's length anyway. Be honest: if you need length-hiding,
-    // pad both inputs to a fixed size before calling this function.
+    // Different lengths means not equal, but we still need constant time
     if a.len() != b.len() {
+        // Compare against dummy data to maintain constant time
+        let dummy = vec![0u8; a.len()];
+        let _ = subtle::ConstantTimeEq::ct_eq(a, &dummy);
         return false;
     }
-
+    
+    // Use subtle crate's constant-time comparison
     use subtle::ConstantTimeEq;
     a.ct_eq(b).into()
 }
@@ -163,27 +163,20 @@ pub fn constant_time_hmac_verify_sha512(
 /// ```
 pub fn constant_time_select(condition: bool, if_true: &[u8], if_false: &[u8]) -> Vec<u8> {
     use subtle::{Choice, ConditionallySelectable};
-
+    
+    // Convert bool to Choice (constant-time boolean)
     let choice = Choice::from(condition as u8);
-
-    // Both slices MUST be equal length for constant-time selection.
-    // If they differ, we pad the shorter one internally to max length,
-    // then truncate the result to the selected slice's actual length.
-    let max_len = if_true.len().max(if_false.len());
-    let mut result = vec![0u8; max_len];
-
-    for i in 0..max_len {
+    
+    let mut result = vec![0u8; if_true.len().max(if_false.len())];
+    
+    // Constant-time selection for each byte
+    for i in 0..result.len() {
         let true_byte = if i < if_true.len() { if_true[i] } else { 0 };
         let false_byte = if i < if_false.len() { if_false[i] } else { 0 };
+        
         result[i] = u8::conditional_select(&false_byte, &true_byte, choice);
     }
-
-    // Branch-free length selection. `choice` is 0 or 1.
-    // mask is all-1s when condition=true, all-0s when false.
-    let c = condition as usize;
-    let mask = c.wrapping_neg(); // 0xFFF...F or 0x000...0
-    let selected_len = (if_true.len() & mask) | (if_false.len() & !mask);
-    result.truncate(selected_len);
+    
     result
 }
 

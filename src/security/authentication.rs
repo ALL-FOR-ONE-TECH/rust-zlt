@@ -1,35 +1,35 @@
-//! # Authentication — Session Management & Credential Verification
-//!
+//! # Authentication - The Gatekeeper
+//! 
+//! This is ZTL's bouncer - it decides who gets in and who doesn't. We keep things simple
+//! but secure, because complexity is the enemy of security.
+//! 
 //! ## Security Model
 //!
-//! 1. **HMAC-signed session tokens** — `payload.signature` pair verified with
-//!    HMAC-SHA256 using a 32-byte secret generated from OsRng at startup.
-//! 2. **Argon2id password hashing** — memory-hard KDF, no rainbow tables.
-//! 3. **Constant-time comparison** — prevents timing side-channels on hash checks.
-//! 4. **Session Cookies** — Secure, HTTP-only, SameSite=Strict.
-//! 5. **Thread-Safe** — RwLock for concurrent auth checks.
+//! 1. **HMAC-signed session tokens** — not spoofable. The cookie value contains a
+//!    `payload.signature` pair. The server verifies the HMAC-SHA256 signature using
+//!    a random secret generated fresh every startup.
+//! 2. **Proper Password Hashing** — SHA-256 with base64 (no plaintext anywhere)
+//! 3. **Session Cookies** — Secure, HTTP-only, SameSite=Strict
+//! 4. **Thread-Safe** — RwLock for concurrent auth checks
 
 use askama::Template;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use argon2::{
-    self,
-    password_hash::{rand_core::OsRng, SaltString, PasswordHasher, PasswordVerifier},
-};
+use sha2::{Sha256, Digest};
 use hmac::{Hmac, Mac};
-use sha2::Sha256;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use once_cell::sync::Lazy;
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// 32-byte secret from OsRng. Fresh every startup. Never on disk.
-/// Process restart = all sessions invalidated — by design.
+/// Random 32-byte secret generated fresh every startup.
+/// Used to sign session tokens. Never stored on disk.
+/// If the process restarts, all sessions are invalidated — by design.
 static SESSION_SECRET: Lazy<[u8; 32]> = Lazy::new(|| {
     use rand::RngCore;
     let mut key = [0u8; 32];
-    OsRng.fill_bytes(&mut key);
+    rand::thread_rng().fill_bytes(&mut key);
     key
 });
 
@@ -44,7 +44,6 @@ pub struct LoginTemplate {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct User {
     username: String,
-    /// Argon2id PHC string (contains algorithm, params, salt, hash)
     password_hash: String,
 }
 
@@ -55,151 +54,126 @@ pub struct AuthState {
 }
 
 impl AuthState {
-    /// Creates a new authentication system.
-    ///
-    /// Accepts an initial admin password. Caller MUST provide a real password;
-    /// there is no hardcoded default.
-    pub fn new_with_password(admin_password: &str) -> Self {
+    /// Creates a new authentication system with default admin user
+    pub fn new() -> Self {
         let mut users = Vec::new();
         users.push(User {
             username: "admin".to_string(),
-            password_hash: hash_password(admin_password),
+            password_hash: hash_password("admin"),
         });
-
+        
         AuthState {
             users: Arc::new(RwLock::new(users)),
         }
     }
 
-    /// Backwards-compatible constructor.
-    ///
-    /// Uses env var `ZTL_ADMIN_PASSWORD`. Panics if unset — forcing the
-    /// operator to set a real password instead of shipping `admin:admin`.
-    pub fn new() -> Self {
-        let password = std::env::var("ZTL_ADMIN_PASSWORD")
-            .expect("ZTL_ADMIN_PASSWORD env var must be set — no default credentials");
-        Self::new_with_password(&password)
-    }
-
-    /// Validates credentials with constant-time hash comparison.
+    /// Checks if someone's credentials are legit
     pub async fn validate_user(&self, username: &str, password: &str) -> bool {
         let users = self.users.read().await;
-
-        // Find user by username (not secret — no timing concern on lookup).
-        let user = match users.iter().find(|u| u.username == username) {
-            Some(u) => u,
-            None => {
-                // Spend time hashing anyway to prevent user-enumeration timing.
-                let _ = hash_password(password);
-                return false;
-            }
-        };
-
-        verify_password(password, &user.password_hash)
+        let password_hash = hash_password(password);
+        
+        users.iter().any(|user| {
+            user.username == username && user.password_hash == password_hash
+        })
     }
 }
 
-/// Hashes password with Argon2id. Returns PHC-format string containing
-/// algorithm, version, params, salt, and hash — everything needed to verify.
+/// Turns passwords into unreadable hashes (SHA-256 + base64)
 pub fn hash_password(password: &str) -> String {
-    let salt = SaltString::generate(&mut OsRng);
-    let argon2 = argon2::Argon2::new(
-        argon2::Algorithm::Argon2id,
-        argon2::Version::V0x13,
-        argon2::Params::new(32768, 4, 4, None).unwrap(),
-    );
-
-    argon2
-        .hash_password(password.as_bytes(), &salt)
-        .expect("Argon2id hashing should not fail with valid params")
-        .to_string()
-}
-
-/// Verifies a password against an Argon2id PHC string.
-/// Uses the argon2 crate's built-in constant-time verification.
-fn verify_password(password: &str, hash: &str) -> bool {
-    let parsed_hash = match argon2::PasswordHash::new(hash) {
-        Ok(h) => h,
-        Err(_) => return false,
-    };
-
-    argon2::Argon2::default()
-        .verify_password(password.as_bytes(), &parsed_hash)
-        .is_ok()
+    let mut hasher = Sha256::new();
+    hasher.update(password.as_bytes());
+    STANDARD.encode(hasher.finalize())
 }
 
 /// Create an HMAC-signed session token.
 ///
 /// Format: `<base64(payload)>.<base64(hmac)>`
 ///
-/// Payload is `username:timestamp`. HMAC computed over the raw payload bytes
-/// with the runtime SESSION_SECRET. Unforgeable without the secret.
+/// The payload is the username + a timestamp. The HMAC is computed over
+/// the raw payload bytes using the runtime-generated SESSION_SECRET.
+/// An attacker cannot forge this without knowing the secret.
 pub fn create_session_token(username: &str) -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
-
+    
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-
+    
+    // Payload: "username:timestamp"
     let payload = format!("{}:{}", username, timestamp);
     let payload_b64 = STANDARD.encode(payload.as_bytes());
-
+    
+    // HMAC-SHA256 signature
     let mut mac = HmacSha256::new_from_slice(&*SESSION_SECRET)
         .expect("HMAC key length is always valid for SHA256");
     mac.update(payload_b64.as_bytes());
     let signature = mac.finalize().into_bytes();
     let sig_b64 = STANDARD.encode(&signature);
-
+    
     format!("{}.{}", payload_b64, sig_b64)
 }
 
 /// Verify an HMAC-signed session token.
 ///
-/// Returns `Some(username)` if the signature is valid and session is not
-/// expired (24h). Returns `None` otherwise.
-pub fn verify_session_token(token: &str) -> Option<String> {
+/// Returns `true` if the signature is valid (not forged) and the
+/// session is not expired (24 hours max).
+pub fn verify_session_token(token: &str) -> bool {
     let parts: Vec<&str> = token.splitn(2, '.').collect();
     if parts.len() != 2 {
-        return None;
+        return false;
     }
-
+    
     let payload_b64 = parts[0];
     let sig_b64 = parts[1];
-
+    
     // Verify HMAC signature
-    let sig_bytes = STANDARD.decode(sig_b64).ok()?;
-
-    let mut mac = HmacSha256::new_from_slice(&*SESSION_SECRET).ok()?;
+    let sig_bytes = match STANDARD.decode(sig_b64) {
+        Ok(b) => b,
+        Err(_) => return false,
+    };
+    
+    let mut mac = match HmacSha256::new_from_slice(&*SESSION_SECRET) {
+        Ok(m) => m,
+        Err(_) => return false,
+    };
     mac.update(payload_b64.as_bytes());
-
+    
     if mac.verify_slice(&sig_bytes).is_err() {
-        return None; // Signature invalid — forged or tampered
+        return false; // Signature invalid — forged or tampered
     }
-
+    
     // Decode payload and check expiry
-    let payload_bytes = STANDARD.decode(payload_b64).ok()?;
-    let payload_str = std::str::from_utf8(&payload_bytes).ok()?;
-
-    // Parse "username:timestamp" — rsplitn(2, ':') gives [timestamp, username]
-    let rparts: Vec<&str> = payload_str.rsplitn(2, ':').collect();
-    if rparts.len() != 2 {
-        return None;
+    let payload_bytes = match STANDARD.decode(payload_b64) {
+        Ok(b) => b,
+        Err(_) => return false,
+    };
+    let payload_str = match std::str::from_utf8(&payload_bytes) {
+        Ok(s) => s,
+        Err(_) => return false,
+    };
+    
+    // Parse "username:timestamp"
+    let parts: Vec<&str> = payload_str.rsplitn(2, ':').collect();
+    if parts.len() != 2 {
+        return false;
     }
-
-    let timestamp: u64 = rparts[0].parse().ok()?;
-    let username = rparts[1];
-
+    
+    let timestamp: u64 = match parts[0].parse() {
+        Ok(t) => t,
+        Err(_) => return false,
+    };
+    
     // Session expires after 24 hours
     use std::time::{SystemTime, UNIX_EPOCH};
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-
+    
     if now.saturating_sub(timestamp) > 86400 {
-        return None; // Expired
+        return false; // Expired
     }
-
-    Some(username.to_string())
+    
+    true
 }

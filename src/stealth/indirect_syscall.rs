@@ -1,4 +1,3 @@
-#![allow(dead_code, unused_imports, unused_variables, unused_comparisons)]
 //! Indirect Syscalls Module
 //! 
 //! This module provides indirect syscall execution for Windows to bypass EDR hooks.
@@ -36,10 +35,6 @@ use winapi::um::libloaderapi::{GetModuleHandleA, GetProcAddress};
 pub struct SyscallInfo {
     /// Syscall Service Number
     pub ssn: u16,
-    /// Address of the syscall instruction in ntdll
-    pub syscall_addr: usize,
-    /// Function name
-    pub name: String,
     /// Whether this function is hooked by EDR
     pub is_hooked: bool,
 }
@@ -158,7 +153,6 @@ impl IndirectSyscallManager {
             let is_hooked = !(bytes[0] == 0x4C && bytes[1] == 0x8B && bytes[2] == 0xD1);
             
             let ssn: u16;
-            let syscall_addr: usize;
 
             if !is_hooked {
                 // Normal stub - extract SSN from mov eax instruction
@@ -166,9 +160,6 @@ impl IndirectSyscallManager {
                 // bytes[4..6] = SSN (little endian)
                 if bytes[3] == 0xB8 {
                     ssn = u16::from_le_bytes([bytes[4], bytes[5]]);
-                    
-                    // Find syscall instruction (0x0F 0x05)
-                    syscall_addr = Self::find_syscall_instruction(func_addr as usize)?;
                 } else {
                     return Err("Unexpected instruction pattern".to_string());
                 }
@@ -180,28 +171,11 @@ impl IndirectSyscallManager {
 
             Ok(SyscallInfo {
                 ssn,
-                syscall_addr,
-                name: function_name.to_string(),
                 is_hooked,
             })
         }
     }
 
-    /// Find the syscall instruction (0x0F 0x05) in the function
-    #[cfg(target_os = "windows")]
-    fn find_syscall_instruction(func_start: usize) -> Result<usize, String> {
-        unsafe {
-            let bytes = std::slice::from_raw_parts(func_start as *const u8, 32);
-            
-            for i in 0..30 {
-                if bytes[i] == 0x0F && bytes[i + 1] == 0x05 {
-                    return Ok(func_start + i);
-                }
-            }
-            
-            Err("syscall instruction not found".to_string())
-        }
-    }
 
     /// Get cached syscall info
     pub fn get_syscall(&self, name: &str) -> Option<&SyscallInfo> {
@@ -215,13 +189,7 @@ impl IndirectSyscallManager {
             .count()
     }
 
-    /// Get list of hooked functions
-    pub fn get_hooked_functions(&self) -> Vec<String> {
-        self.syscall_cache.values()
-            .filter(|info| info.is_hooked)
-            .map(|info| info.name.clone())
-            .collect()
-    }
+
 
     #[cfg(not(target_os = "windows"))]
     pub fn init(&mut self) -> Result<(), String> {

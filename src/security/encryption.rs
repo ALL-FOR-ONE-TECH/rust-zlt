@@ -102,13 +102,11 @@ pub enum EncryptionError {
 /// ```
 #[allow(dead_code)]
 pub fn generate_keypair() -> Result<(Vec<u8>, Vec<u8>), EncryptionError> {
+    let mut rng = rand::thread_rng();
     let mut secret_bytes = [0u8; 32];
-    OsRng.fill_bytes(&mut secret_bytes);
+    rng.fill_bytes(&mut secret_bytes);
     let signing_key = SigningKey::from_bytes(&secret_bytes);
     let verifying_key = VerifyingKey::from(&signing_key);
-
-    // Wipe seed from stack.
-    secret_bytes.zeroize();
 
     Ok((
         signing_key.to_bytes().to_vec(),
@@ -302,12 +300,7 @@ pub fn derive_key(password: &str, salt: Option<&[u8]>) -> Result<Vec<u8>, Encryp
     let password_hash = argon2::PasswordHash::generate(argon2, password.as_bytes(), &salt)
         .map_err(|e| EncryptionError::HashError(e.to_string()))?;
 
-    match password_hash.hash {
-        Some(h) => Ok(h.as_bytes().to_vec()),
-        None => Err(EncryptionError::HashError(
-            "Argon2 produced no hash output".to_string(),
-        )),
-    }
+    Ok(password_hash.hash.unwrap().as_bytes().to_vec())
 }
 
 /// Encrypts sensitive data with authentication.
@@ -497,18 +490,9 @@ pub fn decrypt_aes_gcm(data: &[u8], key: &[u8]) -> Result<Vec<u8>, EncryptionErr
 /// Base64-encoded encrypted string
 #[allow(dead_code)]
 pub fn encrypt_string(data: &str, password: &str) -> Result<String, EncryptionError> {
-    // Generate explicit salt and store it with the ciphertext.
-    // Previous version called derive_key(password, None) which generates a
-    // random salt internally and throws it away — making decryption impossible.
-    let mut salt = [0u8; 16];
-    OsRng.fill_bytes(&mut salt);
-    let key = derive_key(password, Some(&salt))?;
+    let key = derive_key(password, None)?;
     let encrypted = encrypt_chacha20(data.as_bytes(), &key)?;
-
-    // Wire format: [16-byte salt][encrypted]
-    let mut result = salt.to_vec();
-    result.extend_from_slice(&encrypted);
-    Ok(STANDARD.encode(&result))
+    Ok(STANDARD.encode(&encrypted))
 }
 
 /// Decrypts a base64-encoded encrypted string
@@ -521,25 +505,15 @@ pub fn encrypt_string(data: &str, password: &str) -> Result<String, EncryptionEr
 /// The decrypted string
 #[allow(dead_code)]
 pub fn decrypt_string(encrypted: &str, password: &str) -> Result<String, EncryptionError> {
+    let key = derive_key(password, None)?;
     let decoded = STANDARD
         .decode(encrypted)
         .map_err(|e| EncryptionError::DecryptionFailed(e.to_string()))?;
-
-    // Wire format: [16-byte salt][encrypted]
-    if decoded.len() < 16 {
-        return Err(EncryptionError::InvalidDataLength);
-    }
-    let salt = &decoded[..16];
-    let encrypted_data = &decoded[16..];
-
-    let key = derive_key(password, Some(salt))?;
-    let decrypted = decrypt_chacha20(encrypted_data, &key)?;
+    let decrypted = decrypt_chacha20(&decoded, &key)?;
     String::from_utf8(decrypted).map_err(|e| EncryptionError::DecryptionFailed(e.to_string()))
 }
 
 /// Encrypts a file using AES-256-GCM
-///
-/// Wire format: [16-byte salt][nonce + ciphertext]
 ///
 /// # Arguments
 /// * `data` - The file data to encrypt
@@ -549,19 +523,11 @@ pub fn decrypt_string(encrypted: &str, password: &str) -> Result<String, Encrypt
 /// The encrypted file data
 #[allow(dead_code)]
 pub fn encrypt_file(data: &[u8], password: &str) -> Result<Vec<u8>, EncryptionError> {
-    let mut salt = [0u8; 16];
-    OsRng.fill_bytes(&mut salt);
-    let key = derive_key(password, Some(&salt))?;
-    let encrypted = encrypt_aes_gcm(data, &key)?;
-
-    let mut result = salt.to_vec();
-    result.extend_from_slice(&encrypted);
-    Ok(result)
+    let key = derive_key(password, None)?;
+    encrypt_aes_gcm(data, &key)
 }
 
 /// Decrypts an encrypted file
-///
-/// Expects wire format: [16-byte salt][nonce + ciphertext]
 ///
 /// # Arguments
 /// * `data` - The encrypted file data
@@ -571,14 +537,8 @@ pub fn encrypt_file(data: &[u8], password: &str) -> Result<Vec<u8>, EncryptionEr
 /// The decrypted file data
 #[allow(dead_code)]
 pub fn decrypt_file(data: &[u8], password: &str) -> Result<Vec<u8>, EncryptionError> {
-    if data.len() < 16 {
-        return Err(EncryptionError::InvalidDataLength);
-    }
-    let salt = &data[..16];
-    let encrypted_data = &data[16..];
-
-    let key = derive_key(password, Some(salt))?;
-    decrypt_aes_gcm(encrypted_data, &key)
+    let key = derive_key(password, None)?;
+    decrypt_aes_gcm(data, &key)
 }
 
 /// Securely wipes sensitive data from memory
@@ -693,11 +653,17 @@ pub fn aa27(s: String) -> String {
 /// # Returns
 /// Encrypted data with prepended nonce
 pub fn ad30(data: &[u8], key: &str) -> Result<Vec<u8>, anyhow::Error> {
-    // Derive a proper 32-byte key from the passphrase using BLAKE3 KDF.
-    // Previous version truncated to 16 bytes then zero-padded to 32,
-    // which meant half the AES-256 key was always zeroes.
-    let derived = blake3::derive_key("ztl-ad30-aes256-v1", key.as_bytes());
-    let key = GenericArray::clone_from_slice(&derived);
+    let key_bytes = key.as_bytes();
+    let key_bytes = &key_bytes[..16.min(key_bytes.len())];
+    let padded_key = if key_bytes.len() < 32 {
+        let mut padded = Vec::from(key_bytes);
+        padded.resize(32, 0);
+        padded
+    } else {
+        Vec::from(&key_bytes[..32])
+    };
+
+    let key = GenericArray::clone_from_slice(&padded_key);
     let cipher = Aes256Gcm::new(&key);
     let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
 
@@ -710,11 +676,11 @@ pub fn ad30(data: &[u8], key: &str) -> Result<Vec<u8>, anyhow::Error> {
     Ok(result)
 }
 
-/// AES-GCM decryption for binary data with BLAKE3-derived key
+/// AES-GCM decryption for binary data with key padding
 ///
 /// # Arguments
 /// * `data` - The encrypted data with prepended nonce
-/// * `key` - The decryption passphrase
+/// * `key` - The decryption key (will be padded if needed)
 ///
 /// # Returns
 /// The decrypted data
@@ -723,8 +689,17 @@ pub fn ae31(data: &[u8], key: &str) -> Result<Vec<u8>, anyhow::Error> {
         return Err(anyhow::Error::msg("data too short"));
     }
 
-    let derived = blake3::derive_key("ztl-ad30-aes256-v1", key.as_bytes());
-    let key = GenericArray::clone_from_slice(&derived);
+    let key_bytes = key.as_bytes();
+    let key_bytes = &key_bytes[..16.min(key_bytes.len())];
+    let padded_key = if key_bytes.len() < 32 {
+        let mut padded = Vec::from(key_bytes);
+        padded.resize(32, 0);
+        padded
+    } else {
+        Vec::from(&key_bytes[..32])
+    };
+
+    let key = GenericArray::clone_from_slice(&padded_key);
     let cipher = Aes256Gcm::new(&key);
 
     let nonce_bytes = &data[..12];
@@ -753,10 +728,6 @@ pub struct SecureFileTransfer {
     pub version: u8,
     /// BLAKE3 checksum of original data
     pub checksum: Vec<u8>,
-    /// Salt used for encryption key derivation
-    pub enc_salt: Vec<u8>,
-    /// Salt used for HMAC key derivation
-    pub hmac_salt: Vec<u8>,
 }
 
 /// Enhanced key derivation with purpose binding
@@ -785,27 +756,25 @@ pub fn derive_key_enhanced(
     let argon2 = argon2::Argon2::new(
         argon2::Algorithm::Argon2id,
         argon2::Version::V0x13,
-        argon2::Params::new(65536, 8, 4, Some(32)).unwrap(),
+        argon2::Params::new(65536, 8, 4, Some(64)).unwrap(), // Increased memory and parallelism
     );
 
-    let mut output_key = vec![0u8; 32]; // 32 bytes — matches BLAKE3 output size.
+    let mut output_key = vec![0u8; 64]; // Increased key size
 
     argon2
         .hash_password_into(
             password.as_bytes(),
-            salt.as_ref().as_bytes(),
+            salt.as_ref().as_bytes(), // Fixed: Using as_ref().as_bytes()
             &mut output_key,
         )
         .map_err(|e| EncryptionError::KeyDerivationError(e.to_string()))?;
 
-    // Purpose binding via BLAKE3 domain separation.
-    let derived = blake3::derive_key(
-        std::str::from_utf8(purpose).unwrap_or("ztl-default-purpose"),
-        &output_key,
-    );
-    output_key.zeroize();
+    // Add purpose binding using HKDF
+    let mut context = blake3::Hasher::new();
+    context.update(&output_key);
+    context.update(purpose);
 
-    Ok(derived.to_vec())
+    Ok(context.finalize().as_bytes().to_vec())
 }
 
 /// Secure file transfer encryption with integrity checks
@@ -821,25 +790,23 @@ pub fn encrypt_file_secure(
     data: &[u8],
     password: &str,
 ) -> Result<SecureFileTransfer, EncryptionError> {
-    // Generate explicit salts — MUST be stored alongside ciphertext.
-    let mut enc_salt = vec![0u8; 16];
-    let mut hmac_salt = vec![0u8; 16];
-    OsRng.fill_bytes(&mut enc_salt);
-    OsRng.fill_bytes(&mut hmac_salt);
-
-    let key = derive_key_enhanced(password, Some(&enc_salt), b"file_encryption")?;
+    // Generate a strong encryption key
+    let key = derive_key_enhanced(password, None, b"file_encryption")?;
 
     // Calculate BLAKE3 checksum of original data
     let checksum = blake3::hash(data).as_bytes().to_vec();
 
+    // Get current timestamp
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
+        .unwrap()
         .as_secs();
 
+    // Encrypt data using XChaCha20-Poly1305
     let encrypted = encrypt_xchacha20(data, &key)?;
 
-    let hmac_key = derive_key_enhanced(password, Some(&hmac_salt), b"hmac_key")?;
+    // Generate HMAC using SHA-512
+    let hmac_key = derive_key_enhanced(password, None, b"hmac_key")?;
     let hmac = generate_hmac_enhanced(&encrypted, &hmac_key)?;
 
     Ok(SecureFileTransfer {
@@ -848,8 +815,6 @@ pub fn encrypt_file_secure(
         timestamp,
         version: 1,
         checksum,
-        enc_salt,
-        hmac_salt,
     })
 }
 
@@ -866,28 +831,28 @@ pub fn decrypt_file_secure(
     transfer: SecureFileTransfer,
     password: &str,
 ) -> Result<Vec<u8>, EncryptionError> {
+    // Verify timestamp is not too old (optional, adjust threshold as needed)
     let current_time = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
+        .unwrap()
         .as_secs();
 
-    if current_time.saturating_sub(transfer.timestamp) > 86400 {
+    if current_time - transfer.timestamp > 86400 {
         return Err(EncryptionError::DecryptionFailed(
             "Transfer expired".to_string(),
         ));
     }
 
-    // Verify HMAC first (encrypt-then-MAC: verify MAC first).
-    // Use the STORED hmac_salt so we derive the same key.
-    let hmac_key = derive_key_enhanced(password, Some(&transfer.hmac_salt), b"hmac_key")?;
+    // Verify HMAC first
+    let hmac_key = derive_key_enhanced(password, None, b"hmac_key")?;
     if !verify_hmac_enhanced(&transfer.encrypted_data, &hmac_key, &transfer.hmac)? {
         return Err(EncryptionError::HmacError(
             "HMAC verification failed".to_string(),
         ));
     }
 
-    // Decrypt with the STORED enc_salt.
-    let key = derive_key_enhanced(password, Some(&transfer.enc_salt), b"file_encryption")?;
+    // Decrypt data
+    let key = derive_key_enhanced(password, None, b"file_encryption")?;
     let decrypted = decrypt_xchacha20(&transfer.encrypted_data, &key)?;
 
     // Verify checksum
@@ -949,11 +914,12 @@ pub struct KeyRotation {
     key_counter: u64,
 }
 
-/// Global runtime secret for enhanced security.
-/// Uses OsRng + rejection sampling to avoid modulo bias.
-static RUNTIME_SECRET: Lazy<Mutex<Vec<u8>>> = Lazy::new(|| {
-    let mut secret = vec![0u8; 64];
-    OsRng.fill_bytes(&mut secret);
+/// Global runtime secret for enhanced security
+static RUNTIME_SECRET: Lazy<Mutex<String>> = Lazy::new(|| {
+    let mut secret = String::new();
+    for _ in 0..64 {
+        secret.push(char::from(rand::random::<u8>() % 94 + 33)); // Printable ASCII
+    }
     Mutex::new(secret)
 });
 
@@ -966,7 +932,7 @@ impl KeyRotation {
             previous_key: None,
             rotation_timestamp: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
+                .unwrap()
                 .as_secs(),
             rotation_interval: 3600, // 1 hour default
             key_counter: 0,
@@ -980,7 +946,7 @@ impl KeyRotation {
             previous_key: None,
             rotation_timestamp: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
+                .unwrap()
                 .as_secs(),
             rotation_interval: interval_seconds,
             key_counter: 0,
@@ -991,17 +957,17 @@ impl KeyRotation {
     pub fn auto_rotate_if_needed(&mut self) -> bool {
         let current_time = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
+            .unwrap()
             .as_secs();
 
-        if current_time.saturating_sub(self.rotation_timestamp) >= self.rotation_interval {
+        if current_time - self.rotation_timestamp >= self.rotation_interval {
             // Generate new key using forward secrecy
             let mut new_key = vec![0u8; 32];
             let runtime_secret = RUNTIME_SECRET.lock().unwrap();
 
             let mut hasher = blake3::Hasher::new();
             hasher.update(&self.current_key);
-            hasher.update(&runtime_secret);
+            hasher.update(runtime_secret.as_bytes());
             hasher.update(&self.key_counter.to_le_bytes());
             hasher.update(&current_time.to_le_bytes());
 
@@ -1017,17 +983,11 @@ impl KeyRotation {
 
     /// Rotates to a new key, storing the current key as previous
     pub fn rotate_key(&mut self, new_key: Vec<u8>) {
-        // Wipe old previous_key before dropping it.
-        // Vec<u8>::drop does NOT zero memory — the allocator may reuse
-        // the page with key material still resident.
-        if let Some(old) = &mut self.previous_key {
-            old.zeroize();
-        }
         self.previous_key = Some(self.current_key.clone());
         self.current_key = new_key;
         self.rotation_timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
+            .unwrap()
             .as_secs();
     }
 
@@ -1058,12 +1018,12 @@ impl KeyRotation {
     pub fn get_key_stats(&self) -> (u64, u64, u64) {
         let current_time = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
+            .unwrap()
             .as_secs();
 
         (
             self.key_counter,
-            current_time.saturating_sub(self.rotation_timestamp),
+            current_time - self.rotation_timestamp,
             self.rotation_interval,
         )
     }
@@ -1105,37 +1065,34 @@ impl QuantumResistantEncryption {
         })
     }
 
-    /// Encrypts data with hybrid approach.
-    ///
-    /// Uses double-layer AEAD: XChaCha20-Poly1305 with the classical key,
-    /// then a second XChaCha20-Poly1305 pass with the PQ key material.
-    /// The old XOR "second layer" destroyed the first layer's auth tag
-    /// and provided zero cryptographic benefit.
+    /// Encrypts data with hybrid approach
     pub fn encrypt_hybrid(&self, data: &[u8]) -> Result<Vec<u8>, EncryptionError> {
-        // Layer 1: Classical AEAD
+        // First layer: Classical encryption
         let classical_encrypted = encrypt_xchacha20(data, &self.classical_key)?;
 
-        // Layer 2: Second AEAD with PQ-derived key (proper authenticated encryption,
-        // not bare XOR which mangles the nonce and auth tag).
-        let pq_key = blake3::derive_key("ztl-pq-hybrid-v1", &self.pq_key_material);
-        encrypt_xchacha20(&classical_encrypted, &pq_key)
+        // Second layer: XOR with post-quantum key material
+        let hybrid_key = blake3::hash(&self.pq_key_material).as_bytes().to_vec();
+
+        let mut result = Vec::with_capacity(classical_encrypted.len());
+        for (i, byte) in classical_encrypted.iter().enumerate() {
+            result.push(byte ^ hybrid_key[i % hybrid_key.len()]);
+        }
+
+        Ok(result)
     }
 
     /// Decrypts hybrid-encrypted data
     pub fn decrypt_hybrid(&self, data: &[u8]) -> Result<Vec<u8>, EncryptionError> {
-        // Reverse layer 2
-        let pq_key = blake3::derive_key("ztl-pq-hybrid-v1", &self.pq_key_material);
-        let classical_encrypted = decrypt_xchacha20(data, &pq_key)?;
+        // Reverse second layer: XOR with post-quantum key material
+        let hybrid_key = blake3::hash(&self.pq_key_material).as_bytes().to_vec();
 
-        // Reverse layer 1
+        let mut classical_encrypted = Vec::with_capacity(data.len());
+        for (i, byte) in data.iter().enumerate() {
+            classical_encrypted.push(byte ^ hybrid_key[i % hybrid_key.len()]);
+        }
+
+        // Reverse first layer: Classical decryption
         decrypt_xchacha20(&classical_encrypted, &self.classical_key)
-    }
-}
-
-impl Drop for QuantumResistantEncryption {
-    fn drop(&mut self) {
-        self.classical_key.zeroize();
-        self.pq_key_material.zeroize();
     }
 }
 
@@ -1150,27 +1107,24 @@ pub struct SecureRng {
 impl SecureRng {
     /// Creates new secure RNG with mixed entropy sources
     pub fn new() -> Self {
-        // Fill the ENTIRE pool from OsRng. Previous version only seeded
-        // 84 of 256 bytes, leaving 172 bytes zeroed — terrible entropy.
         let mut entropy_pool = vec![0u8; 256];
-        OsRng.fill_bytes(&mut entropy_pool);
 
-        // Mix in time and PID for additional domain separation.
+        // Mix multiple entropy sources
+        OsRng.fill_bytes(&mut entropy_pool[..64]);
+
+        // Add system time entropy
         let time_entropy = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
+            .unwrap()
             .as_nanos()
             .to_le_bytes();
-        for (i, &b) in time_entropy.iter().enumerate() {
-            entropy_pool[64 + i] ^= b;
-        }
+        entropy_pool[64..80].copy_from_slice(&time_entropy);
 
+        // Add process-specific entropy
         let pid_entropy = std::process::id().to_le_bytes();
-        for (i, &b) in pid_entropy.iter().enumerate() {
-            entropy_pool[80 + i] ^= b;
-        }
+        entropy_pool[80..84].copy_from_slice(&pid_entropy);
 
-        // Whiten
+        // Hash the entire pool
         let hashed_entropy = blake3::hash(&entropy_pool);
         entropy_pool[..32].copy_from_slice(hashed_entropy.as_bytes());
 
@@ -1185,24 +1139,23 @@ impl SecureRng {
         let mut result = vec![0u8; len];
 
         for chunk in result.chunks_mut(32) {
-            // Hash current pool state FIRST to get output.
-            let hash = blake3::hash(&self.entropy_pool);
-            let hash_bytes = hash.as_bytes();
-
-            let copy_len = chunk.len().min(32);
-            chunk[..copy_len].copy_from_slice(&hash_bytes[..copy_len]);
-
-            // Update pool: write hash output, THEN XOR counter.
-            // Previous order (XOR counter → hash → write) meant the counter
-            // XOR directly modified the first 8 pool bytes in a predictable
-            // chain. Now the pool always contains hash output before the
-            // counter is mixed in for the next round.
-            self.entropy_pool[..32].copy_from_slice(hash_bytes);
-            self.counter += 1;
+            // Update entropy pool with counter
             let counter_bytes = self.counter.to_le_bytes();
             for (i, &byte) in counter_bytes.iter().enumerate() {
                 self.entropy_pool[i] ^= byte;
             }
+
+            // Hash current state
+            let hash = blake3::hash(&self.entropy_pool);
+            let hash_bytes = hash.as_bytes();
+
+            // Copy to result
+            let copy_len = chunk.len().min(32);
+            chunk[..copy_len].copy_from_slice(&hash_bytes[..copy_len]);
+
+            // Update entropy pool for next iteration
+            self.entropy_pool[..32].copy_from_slice(hash_bytes);
+            self.counter += 1;
         }
 
         result

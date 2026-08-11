@@ -17,7 +17,5 @@ pub mod stealth_autostart;
 #[cfg(target_os = "windows")]
 pub mod stealth_persistence;
 
-#[cfg(target_os = "windows")]
-pub mod aggressive_persistence;
 
 // Re-export based on platform

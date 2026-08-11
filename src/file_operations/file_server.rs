@@ -405,7 +405,7 @@ pub async fn index(
 // rejected because that string has no valid HMAC signature.
 fn is_authenticated(req: &HttpRequest) -> bool {
     if let Some(cookie) = req.cookie("ztl_session") {
-        return crate::security::authentication::verify_session_token(cookie.value()).is_some();
+        return crate::security::authentication::verify_session_token(cookie.value());
     }
     false
 }

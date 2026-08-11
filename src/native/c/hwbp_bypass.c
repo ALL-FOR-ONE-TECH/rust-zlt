@@ -147,7 +147,7 @@ static NtGetContextThreadFn pOrigNtGetCtxThread = NULL;
  * The trampoline must save exactly 14 bytes to execute them before jumping
  * back to original+14. Saving fewer bytes causes a crash because the
  * trampoline jumps back into the middle of our hook payload. */
-#define HOOK_JMP_SIZE  14          /* size of our abs JMP patch */
+#define HOOK_JMP_SIZE  16          /* size of our abs JMP patch */
 #define TRAMP_SAVE_SZ  HOOK_JMP_SIZE  /* bytes saved from original */
 
 static BYTE  g_ngct_original_bytes[HOOK_JMP_SIZE] = {0}; /* saved prologue (exactly 14 bytes) */

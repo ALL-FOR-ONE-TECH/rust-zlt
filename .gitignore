@@ -80,3 +80,8 @@ skills-lock.json
 .agents/*
 .agents
 src/privesc/driversecrets.conf
+
+# Codebase dump / analysis artifacts
+repomix-output.xml
+repomix-output*.xml
+*.repomix

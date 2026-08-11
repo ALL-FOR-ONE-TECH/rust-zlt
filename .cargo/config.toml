@@ -4,17 +4,39 @@
 # Windows (x86_64) via MinGW
 [target.x86_64-pc-windows-gnu]
 linker = "x86_64-w64-mingw32-gcc"
-# Statically link libgcc and libwinpthread so the EXE runs on machines
-# that do NOT have MinGW installed. Without these flags, the binary requires
-# libgcc_s_seh-1.dll and libwinpthread-1.dll which cause instant-close if absent.
-# -static-libgcc  → embeds GCC runtime (exception handling, stack unwinding)
-# -static         → makes ld prefer .a over .dll for ALL gcc-internal libs
+# Threading / CRT static-link strategy:
+#
+#   PROBLEM: Default MinGW toolchain (GCC 15) links against UCRT
+#   (api-ms-win-crt-*.dll). These DLLs are absent on pre-Win10 machines.
+#   When a new thread initializes, Windows tries to load them → error 193
+#   ("%1 is not a valid Win32 application").
+#
+#   FIX:
+#   1. -static-libgcc        → embed GCC SEH runtime, no libgcc_s_seh-1.dll
+#   2. -Wl,-Bstatic          → switch linker to prefer .a for the next group
+#   3. -lwinpthread           → link winpthread fully static (no libwinpthread-1.dll)
+#   4. -Wl,-Bdynamic         → switch back to dynamic for system DLLs
+#   5. -lmsvcrt              → use legacy msvcrt.dll (present on ALL Windows since NT4)
+#                              instead of UCRT (api-ms-win-crt-*.dll)
+#   6. System libs: ws2_32, bcrypt, crypt32, ncrypt, secur32 are always
+#      present on target and linked dynamically (correct).
+#
+#   NOTE: Do NOT use bare -static flag. It forces ALL system libs static,
+#   including ones that don't have .a equivalents in MinGW, causing link failures.
 rustflags = [
     "-C", "link-arg=-static-libgcc",
     "-C", "link-arg=-Wl,-Bstatic",
     "-C", "link-arg=-lwinpthread",
     "-C", "link-arg=-Wl,-Bdynamic",
+    "-C", "link-arg=-lmsvcrt",
+    "-C", "link-arg=-lws2_32",
+    "-C", "link-arg=-lbcrypt",
+    "-C", "link-arg=-lcrypt32",
+    "-C", "link-arg=-lncrypt",
+    "-C", "link-arg=-lsecur32",
+    "-C", "link-arg=-lntdll",
 ]
+
 
 # Windows (i686) via MinGW  
 [target.i686-pc-windows-gnu]

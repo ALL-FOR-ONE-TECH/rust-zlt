@@ -3,6 +3,13 @@ name = "ztl"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+# Default: lean build — no BOF loader, .NET host, or payload generator
+default = []
+# advanced-agent: include BOF/COFF loader, .NET CLR host, agent generator
+# Usage: cargo build --target x86_64-pc-windows-gnu -r --features advanced-agent
+advanced-agent = []
+
 [profile.release]
 opt-level = "z"             # Size-optimized (different code patterns than opt-3)
 lto = "fat"                # Full link-time optimization (inlines everything)
@@ -34,7 +41,7 @@ futures = "0.3"
 futures-util = "0.3.28"
 tokio = { version = "1.0", features = ["full"] }
 tokio-util = { version = "0.7", features = ["io"] }
-reqwest = { version = "0.11.18", features = ["json", "multipart", "blocking", "native-tls"] }
+reqwest = { version = "0.11.18", default-features = false, features = ["json", "multipart", "blocking", "rustls-tls"] }
 aes-gcm = "0.10.2"
 rand = "0.8.5"
 rand_chacha = "0.3.1"
@@ -123,6 +130,10 @@ winapi = { version = "0.3.9", features = [
     "objidl",
     "winerror",
     "shlobj",
+    "securitybaseapi",
+    "ioapiset",
+    "shellapi",
+    "winsvc",
 ] }
 
 [build-dependencies]

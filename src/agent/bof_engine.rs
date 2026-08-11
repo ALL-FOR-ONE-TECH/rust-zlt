@@ -251,26 +251,26 @@ pub type BeaconOutputCallback = extern "C" fn(callbackType: i32, data: *const u8
 pub fn get_beacon_api_table() -> HashMap<String, usize> {
     let mut table = HashMap::new();
     
-    table.insert("BeaconPrintf".to_string(), beacon_printf as usize);
-    table.insert("BeaconOutput".to_string(), beacon_output as usize);
-    table.insert("BeaconDataParse".to_string(), beacon_data_parse as usize);
-    table.insert("BeaconDataExtract".to_string(), beacon_data_extract as usize);
-    table.insert("BeaconDataInt".to_string(), beacon_data_int as usize);
-    table.insert("BeaconDataShort".to_string(), beacon_data_short as usize);
-    table.insert("BeaconDataLength".to_string(), beacon_data_length as usize);
-    table.insert("BeaconFormatAlloc".to_string(), beacon_format_alloc as usize);
-    table.insert("BeaconFormatFree".to_string(), beacon_format_free as usize);
-    table.insert("BeaconFormatPrintf".to_string(), beacon_format_printf as usize);
-    table.insert("BeaconFormatToString".to_string(), beacon_format_to_string as usize);
-    table.insert("BeaconFormatAppend".to_string(), beacon_format_append as usize);
-    table.insert("BeaconFormatInt".to_string(), beacon_format_int as usize);
-    table.insert("BeaconUseToken".to_string(), beacon_use_token as usize);
-    table.insert("BeaconRevertToken".to_string(), beacon_revert_token as usize);
-    table.insert("BeaconIsAdmin".to_string(), beacon_is_admin as usize);
-    table.insert("BeaconGetSpawnTo".to_string(), beacon_get_spawn_to as usize);
-    table.insert("BeaconInjectProcess".to_string(), beacon_inject_process as usize);
-    table.insert("BeaconCleanupProcess".to_string(), beacon_cleanup_process as usize);
-    table.insert("toWideChar".to_string(), to_wide_char as usize);
+    table.insert("BeaconPrintf".to_string(), beacon_printf as *const () as usize);
+    table.insert("BeaconOutput".to_string(), beacon_output as *const () as usize);
+    table.insert("BeaconDataParse".to_string(), beacon_data_parse as *const () as usize);
+    table.insert("BeaconDataExtract".to_string(), beacon_data_extract as *const () as usize);
+    table.insert("BeaconDataInt".to_string(), beacon_data_int as *const () as usize);
+    table.insert("BeaconDataShort".to_string(), beacon_data_short as *const () as usize);
+    table.insert("BeaconDataLength".to_string(), beacon_data_length as *const () as usize);
+    table.insert("BeaconFormatAlloc".to_string(), beacon_format_alloc as *const () as usize);
+    table.insert("BeaconFormatFree".to_string(), beacon_format_free as *const () as usize);
+    table.insert("BeaconFormatPrintf".to_string(), beacon_format_printf as *const () as usize);
+    table.insert("BeaconFormatToString".to_string(), beacon_format_to_string as *const () as usize);
+    table.insert("BeaconFormatAppend".to_string(), beacon_format_append as *const () as usize);
+    table.insert("BeaconFormatInt".to_string(), beacon_format_int as *const () as usize);
+    table.insert("BeaconUseToken".to_string(), beacon_use_token as *const () as usize);
+    table.insert("BeaconRevertToken".to_string(), beacon_revert_token as *const () as usize);
+    table.insert("BeaconIsAdmin".to_string(), beacon_is_admin as *const () as usize);
+    table.insert("BeaconGetSpawnTo".to_string(), beacon_get_spawn_to as *const () as usize);
+    table.insert("BeaconInjectProcess".to_string(), beacon_inject_process as *const () as usize);
+    table.insert("BeaconCleanupProcess".to_string(), beacon_cleanup_process as *const () as usize);
+    table.insert("toWideChar".to_string(), to_wide_char as *const () as usize);
     
     table
 }
@@ -404,11 +404,16 @@ extern "C" fn beacon_revert_token() {
 extern "C" fn beacon_is_admin() -> i32 {
     #[cfg(target_os = "windows")]
     {
-        // Check if running as admin
-        0 // placeholder
+        // Real check: CheckTokenMembership with DOMAIN_ALIAS_RID_ADMINS SID
+        if crate::privesc::uac_bypass::is_admin() { 1 } else { 0 }
     }
     #[cfg(not(target_os = "windows"))]
-    { 0 }
+    {
+        #[cfg(unix)]
+        { if unsafe { libc::geteuid() } == 0 { 1 } else { 0 } }
+        #[cfg(not(unix))]
+        { 0 }
+    }
 }
 
 extern "C" fn beacon_get_spawn_to(_x86: i32, _buffer: *mut u8, _length: i32) {
