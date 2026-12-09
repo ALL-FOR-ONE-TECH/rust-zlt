@@ -15,6 +15,19 @@
   <img src="https://img.shields.io/badge/version-1.3.0-green?style=flat-square" alt="Version"/>
 </p>
 
+
+<p align="center">
+  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/rust-1.70%2B-orange?style=flat-square&logo=rust" alt="Rust Version"/></a>
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-blue?style=flat-square" alt="Platform"/>
+  <img src="https://img.shields.io/badge/architecture-x86__64-purple?style=flat-square" alt="Arch"/>
+  <img src="https://img.shields.io/badge/license-Private-red?style=flat-square" alt="License"/>
+  <img src="https://img.shields.io/badge/version-1.3.0-green?style=flat-square" alt="Version"/>
+</p>
+
+> [!WARNING]  
+> **DISCLAIMER:** ZTL is developed strictly for authorized Red Teaming, adversary simulation, and security research. The authors hold no responsibility for the misuse of this tool.
+
+
 ---
 
 ## Table of Contents
